@@ -26,3 +26,9 @@ Disconnect motor power for bench tests. Connect the ESP32-S3 to the laptop with 
 ```
 
 Use init once after boot. The default mode only listens. Local JSONL files under `tools/logs/` contain host receipt times and serial lines. A timeout, zero or missing zone gives no evidence of free space. The report summarizes positive ranges and counts unavailable readings.
+
+## Live display
+
+After capture finishes, open `tools\view_sensors.cmd` or run `.\tools\.venv\Scripts\python.exe tools\sensor_view.py COM11`. Close the display before using the port again. It sends no motor commands. Rotation and mirroring affect only the display.
+
+The colors group distances for bench inspection. Test the grid orientation with a known target and measure a new floor baseline after any mount change. Keep pre-correction data separate from calibration measurements.
