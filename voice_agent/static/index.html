@@ -1,0 +1,1418 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sarathi Voice Agent (AWS)</title>
+    <style>
+      :root {
+        --bg: #0c1017;
+        --card: #151c28;
+        --text: #f3f6fb;
+        --muted: #9aa7bd;
+        --accent: #38bdf8;
+        --green: #22c55e;
+        --amber: #f59e0b;
+        --red: #ef4444;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        display: flex;
+        justify-content: center;
+        padding: 14px;
+      }
+      .shell { width: 100%; max-width: 740px; display: flex; flex-direction: column; gap: 10px; }
+      header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+      h1 { font-size: 1.2rem; margin: 0; }
+      .pills { display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.76rem; }
+      .pill { background: var(--card); border: 1px solid #263145; padding: 4px 10px; border-radius: 999px; color: var(--muted); }
+      .pill.state-listening { border-color: #22c55e; color: #86efac; }
+      .pill.state-recording { border-color: #ef4444; color: #fca5a5; }
+      .pill.state-processing { border-color: #f59e0b; color: #fde68a; }
+      .pill.state-speaking { border-color: #38bdf8; color: #7dd3fc; }
+
+      .sos-banner {
+        display: none;
+        background: #7f1d1d;
+        border: 2px solid #ef4444;
+        border-radius: 12px;
+        padding: 12px 14px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .sos-banner.visible { display: flex; }
+
+      .status-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .stat-card { background: var(--card); border: 1px solid #263145; border-radius: 10px; padding: 8px 10px; font-size: 0.82rem; }
+      .stat-card strong { display: block; color: var(--muted); font-size: 0.72rem; text-transform: uppercase; margin-bottom: 3px; }
+
+      .camera-wrap { position: relative; background: #05070a; border: 1px solid #263145; border-radius: 14px; overflow: hidden; aspect-ratio: 16 / 9; }
+      video { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .cam-badge { position: absolute; top: 10px; left: 10px; background: rgba(12, 16, 23, 0.84); padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; border: 1px solid #2c3950; }
+      .cam-flash { position: absolute; inset: 0; background: white; opacity: 0; pointer-events: none; transition: opacity 0.25s ease; }
+
+      .panel { background: var(--card); border: 1px solid #263145; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .controls-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; cursor: pointer; user-select: none; }
+      select, input[type="text"] { background: var(--card); color: var(--text); border: 1px solid #2d3a52; border-radius: 10px; padding: 10px 12px; font-size: 0.94rem; }
+      input[type="text"] { flex: 1; min-width: 180px; }
+
+      .meter-wrap { display: flex; align-items: center; gap: 10px; font-size: 0.8rem; color: var(--muted); }
+      .meter-track { position: relative; flex: 1; height: 10px; background: #0b1220; border-radius: 999px; overflow: hidden; border: 1px solid #263145; }
+      .meter-fill { height: 100%; width: 0%; background: var(--green); transition: width 40ms linear; }
+      .meter-thresh { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--amber); }
+
+      button { border: none; border-radius: 12px; padding: 13px 16px; font-size: 0.96rem; font-weight: 600; cursor: pointer; min-height: 50px; }
+      .btn-handsfree-off { background: var(--green); color: #041d0f; flex: 1.2; }
+      .btn-handsfree-on { background: #14532d; color: #dcfce7; border: 2px solid #22c55e; flex: 1.2; }
+      .btn-primary { background: var(--accent); color: #05131f; flex: 1; }
+      .btn-listening { background: var(--red); color: #fff; flex: 1; }
+      .btn-secondary { background: var(--card); color: var(--text); border: 1px solid #2d3a52; min-height: 40px; padding: 8px 12px; font-size: 0.85rem; }
+      .btn-stop { background: #3b171b; color: #fecaca; border: 1px solid #7f1d1d; }
+
+      .chat-log { background: var(--card); border: 1px solid #263145; border-radius: 14px; padding: 12px; min-height: 170px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+      .msg { padding: 9px 12px; border-radius: 10px; line-height: 1.4; }
+      .msg.user { background: #1e293b; align-self: flex-end; max-width: 85%; }
+      .msg.assistant { background: #0f172a; border: 1px solid #263145; align-self: flex-start; max-width: 92%; }
+      .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 5px; font-size: 0.74rem; }
+      .tag { padding: 2px 8px; border-radius: 6px; font-weight: 600; }
+      .tag.nocam { background: #123322; color: #86efac; }
+      .tag.cam { background: #1e3a5f; color: #7dd3fc; }
+      .tag.act { background: #3f2d12; color: #fcd34d; }
+      .tag.safe { background: #451218; color: #fca5a5; }
+      .tag.aws { background: #1e293b; color: #cbd5e1; }
+      .thumb { margin-top: 8px; max-width: 170px; border-radius: 8px; border: 1px solid #334155; display: block; }
+      .status-bar { font-size: 0.88rem; color: var(--muted); min-height: 1.3em; }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <h1>Sarathi Voice Agent (AWS)</h1>
+        <div class="pills">
+          <span class="pill" id="pill-state">State: IDLE</span>
+          <span class="pill" id="pill-brain">Brain: ...</span>
+          <span class="pill" id="pill-speech">STT/TTS: ...</span>
+          <span class="pill" id="pill-rate">Rate: 1.00x</span>
+        </div>
+      </header>
+
+      <div class="sos-banner" id="sos-banner" role="alert">
+        <div id="sos-banner-text">SOS countdown active...</div>
+        <button id="cancel-sos-btn" class="btn-stop" type="button">Cancel SOS</button>
+      </div>
+
+      <section class="stat-card" aria-label="Local Bluetooth">
+        <strong>Bluetooth cane</strong>
+        <button type="button" id="ble-pair">Connect cane</button>
+        <button type="button" id="ble-stop" style="background:#9a172f;color:white">Stop drive</button>
+        <div id="ble-state">Disconnected</div>
+      </section>
+      <section class="status-grid" aria-label="Live cane and navigation state">
+        <div class="stat-card"><strong>Cloud / demo state</strong><div id="stat-cane">Loading...</div></div>
+        <div class="stat-card"><strong>Navigation</strong><div id="stat-nav">Idle</div>
+          <button id="check-location" class="btn-secondary" type="button">Check live location</button>
+          <div id="location-status" role="status"></div>
+        </div>
+        <div class="stat-card"><strong>SOS</strong><div id="stat-sos">Standby</div></div>
+      </section>
+
+      <div class="camera-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="cam-badge" id="cam-badge">Camera: starting...</div>
+        <div class="cam-flash" id="cam-flash"></div>
+      </div>
+
+      <section class="panel" aria-label="Voice settings">
+        <div class="controls-row">
+          <label for="lang-select" style="font-size:0.86rem;color:var(--muted);">Language:</label>
+          <select id="lang-select" aria-label="Language">
+            <option value="en-IN">English (India)</option>
+            <option value="hi-IN">Hindi (हिन्दी)</option>
+            <option value="te-IN">Telugu (తెలుగు · Browser fallback)</option>
+          </select>
+          <label class="toggle"><input id="wake-word-chk" type="checkbox" />Wake word ("Hey Aegis")</label>
+          <label class="toggle"><input id="voice-bargein-chk" type="checkbox" />Voice barge-in (earbuds)</label>
+        </div>
+
+        <div class="meter-wrap">
+          <span>Mic VAD</span>
+          <div class="meter-track">
+            <div class="meter-fill" id="meter-fill"></div>
+            <div class="meter-thresh" id="meter-thresh" style="left: 18%;"></div>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:4px;">
+            Sens
+            <input id="vad-slider" type="range" min="10" max="60" value="22" style="width:74px;" />
+          </label>
+        </div>
+
+        <div class="controls-row" style="font-size:0.8rem;color:var(--muted);">
+          <span>Dev Test Hooks:</span>
+          <button id="sim-fault-btn" class="btn-secondary" type="button">Sim Drop-Off Fault</button>
+          <button id="sim-reset-btn" class="btn-secondary" type="button">Reset Cane</button>
+        </div>
+      </section>
+
+      <div class="chat-log" id="chat-log" aria-live="polite"></div>
+      <div class="status-bar" id="status-bar">Tap "Start Hands-Free" or press Spacebar anytime to interrupt.</div>
+      <div id="nav-choices" class="controls-row" aria-label="Destination choices" hidden></div>
+
+      <div class="controls-row">
+        <input id="text-input" type="text" placeholder="Type to test any voice command..." aria-label="Type a question" />
+        <button id="send-btn" class="btn-secondary" type="button">Send</button>
+      </div>
+
+      <div class="controls-row">
+        <button id="handsfree-btn" class="btn-handsfree-off" type="button">🟢 Start Hands-Free</button>
+        <button id="talk-btn" class="btn-primary" type="button">🎙️ Speak / Interrupt</button>
+        <button id="stop-btn" class="btn-stop" type="button">⏹ Stop</button>
+      </div>
+    </main>
+
+    <canvas id="capture-canvas" style="display:none;"></canvas>
+    <audio id="polly-audio" style="display:none;"></audio>
+
+    <script>
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("capture-canvas");
+      const camBadge = document.getElementById("cam-badge");
+      const camFlash = document.getElementById("cam-flash");
+      const chatLog = document.getElementById("chat-log");
+      const statusBar = document.getElementById("status-bar");
+      const pillState = document.getElementById("pill-state");
+      const pillRate = document.getElementById("pill-rate");
+      const statCane = document.getElementById("stat-cane");
+      const statNav = document.getElementById("stat-nav");
+      const locationStatus = document.getElementById("location-status");
+      const navChoicesElement = document.getElementById("nav-choices");
+      const statSos = document.getElementById("stat-sos");
+      const sosBanner = document.getElementById("sos-banner");
+      const sosBannerText = document.getElementById("sos-banner-text");
+      const cancelSosBtn = document.getElementById("cancel-sos-btn");
+      const langSelect = document.getElementById("lang-select");
+      const wakeWordChk = document.getElementById("wake-word-chk");
+      const voiceBargeInChk = document.getElementById("voice-bargein-chk");
+      const vadSlider = document.getElementById("vad-slider");
+      const meterFill = document.getElementById("meter-fill");
+      const meterThresh = document.getElementById("meter-thresh");
+      const textInput = document.getElementById("text-input");
+      const sendBtn = document.getElementById("send-btn");
+      const handsFreeBtn = document.getElementById("handsfree-btn");
+      const talkBtn = document.getElementById("talk-btn");
+      const stopBtn = document.getElementById("stop-btn");
+      const simFaultBtn = document.getElementById("sim-fault-btn");
+      const simResetBtn = document.getElementById("sim-reset-btn");
+      const pollyAudio = document.getElementById("polly-audio");
+
+      const FRAME_MS = 20;
+      const PRE_ROLL_FRAMES = 20;
+      const SPEECH_START_MS = 120;
+      const SILENCE_END_MS = 1200;
+      const MAX_UTTERANCE_MS = 12000;
+      const BARGE_IN_HOLD_MS = 240;
+      const ECHO_GUARD_MS = 350;
+      const FOLLOWUP_WINDOW_MS = 15000;
+      const HISTORY_TTL_MS = 120000;
+
+      const WAKE_WORD_RE = /^\s*(?:(?:hey|he|hi|ok|okay)\s+)?(?:aegis|egis|ages|igis|agis|eegis|edges|a\s+gist|एजिस|ఈజిస్)(?=$|[\s,.!?;:।—-])/i;
+      const SOS_CANCEL_RE = /^(?:please\s+)?(?:cancel|stop|abort|never\s*mind|no|रद्द|रुको|ఆపు|వద్దు)(?:\s+(?:the\s+)?sos)?[.!?।]*$/i;
+
+      let appConfig = {
+        sttProvider: "browser",
+        ttsProvider: "browser",
+        transcribeStreamingLangs: ["en-IN", "hi-IN"],
+        pollyLangs: ["en-IN", "hi-IN"],
+      };
+      let mediaStream = null;
+      let cameraActive = false;
+      let history = [];
+      let lastInteractionAt = 0;
+      let agentState = "IDLE";
+      let handsFreeActive = false;
+      let wakeWindowUntil = 0;
+      let turnGeneration = 0;
+      let speechRate = 1.0;
+      let wakeLockSentinel = null;
+      let sosCountdownTimer = null;
+      let sosPending = false;
+      let sosSecondsLeft = 0;
+
+      let recognition = null;
+      let listenTimer = null;
+
+      let vadAudioCtx = null;
+      let vadMicStream = null;
+      let vadWorkletNode = null;
+      let micSetup = null;
+      let preRollFrames = [];
+      let utteranceFrames = [];
+      let speechHoldMs = 0;
+      let silenceMs = 0;
+      let utteranceMs = 0;
+      let bargeInHoldMs = 0;
+      let singleShotVad = false;
+
+      let cancelActiveSpeech = null;
+      let navSelectionId = null;
+      let navWatch = null;
+      let navWatchEpoch = 0;
+      let navFixTimer = null;
+      let navFixRequest = false;
+      let navLastSent = 0;
+      let pendingNavNotice = "";
+
+      function useBackendStt(lang) {
+        if (appConfig.sttProvider === "local") return (appConfig.localSttLangs || []).includes(lang);
+        return appConfig.sttProvider === "transcribe" && (appConfig.transcribeStreamingLangs || []).includes(lang);
+      }
+
+      function usePollyForLang(lang) {
+        return appConfig.ttsProvider === "polly"
+          && (appConfig.pollyLangs || []).includes(lang);
+      }
+
+      function getVadThreshold() { return Number(vadSlider.value) / 1000; }
+      function updateThresholdMarker() {
+        meterThresh.style.left = `${Math.min(100, (getVadThreshold() / 0.12) * 100)}%`;
+      }
+
+      function setAgentState(next) {
+        agentState = next;
+        pillState.textContent = `State: ${next}`;
+        pillState.className = `pill state-${next.toLowerCase()}`;
+        talkBtn.className = next === "RECORDING" || next === "LISTENING" ? "btn-listening" : "btn-primary";
+        talkBtn.textContent = next === "SPEAKING"
+          ? "✋ Tap to Interrupt"
+          : (next === "RECORDING" ? "🔴 Hearing You..." : "🎙️ Speak / Interrupt");
+      }
+
+      function setStatus(msg) { statusBar.textContent = msg; }
+
+      function playEarcon(freq = 660, durationMs = 85) {
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          gain.gain.value = 0.07;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(() => { osc.stop(); ctx.close(); }, durationMs);
+        } catch (_) {}
+      }
+
+      async function requestScreenWakeLock() {
+        if (!("wakeLock" in navigator) || wakeLockSentinel) return;
+        try {
+          const lock = await navigator.wakeLock.request("screen");
+          if (!handsFreeActive || wakeLockSentinel) { await lock.release(); return; }
+          wakeLockSentinel = lock;
+          lock.addEventListener("release", () => {
+            if (wakeLockSentinel === lock) wakeLockSentinel = null;
+          });
+        } catch (_) {}
+      }
+
+      async function releaseScreenWakeLock() {
+        const lock = wakeLockSentinel;
+        wakeLockSentinel = null;
+        try { await lock?.release(); } catch (_) {}
+      }
+
+      function stopPlayback() {
+        window.speechSynthesis?.cancel();
+        pollyAudio.pause();
+        pollyAudio.currentTime = 0;
+        if (cancelActiveSpeech) {
+          const done = cancelActiveSpeech;
+          cancelActiveSpeech = null;
+          done();
+        }
+      }
+
+      function renderAppState(state) {
+        const c = state.cane;
+        const modeTxt = c.mode === "assisted" ? "Assisted" : "Drive off";
+        const lightTxt = c.lightsOn ? "Lights ON" : "Lights OFF";
+        const faultTxt = c.fault ? ` · FAULT: ${c.fault}` : "";
+        statCane.textContent = !c.connected ? "Disconnected" : `${c.batteryPct}% · ${modeTxt} · ${lightTxt}${faultTxt}`;
+        simFaultBtn.parentElement.style.display = appConfig.caneProvider === "offline" ? "none" : "";
+        renderNavigation(state.nav);
+        statSos.textContent = sosCountdownTimer ? `Demo in ${sosSecondsLeft}s` : (state.sos.active ? "DEMO ONLY" : "Standby");
+      }
+
+      async function refreshState() {
+        try {
+          const resp = await fetch("/api/state", { signal: AbortSignal.timeout(5000) });
+          if (resp.ok) renderAppState(await resp.json());
+        } catch (_) {}
+      }
+
+      function addMessage(role, text, opts = {}) {
+        const div = document.createElement("div");
+        div.className = `msg ${role}`;
+        if (role === "assistant") {
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const tag = document.createElement("span");
+          if (opts.badgeText) {
+            tag.className = `tag ${opts.badgeClass || "act"}`;
+            tag.textContent = opts.badgeText;
+          } else if (opts.usedCamera) {
+            tag.className = "tag cam";
+            tag.textContent = "Look & Read (camera frame)";
+          } else {
+            tag.className = "tag nocam";
+            tag.textContent = "Text-only (no camera)";
+          }
+          meta.appendChild(tag);
+          if (opts.safetyFiltered) {
+            const s = document.createElement("span");
+            s.className = "tag safe";
+            s.textContent = "Safety guardrail";
+            meta.appendChild(s);
+          }
+          if (opts.ttsUsed) {
+            const t = document.createElement("span");
+            t.className = "tag aws";
+            t.textContent = `TTS: ${opts.ttsUsed}`;
+            meta.appendChild(t);
+          }
+          div.appendChild(meta);
+        }
+        const body = document.createElement("div");
+        body.textContent = text;
+        div.appendChild(body);
+        if (opts.frameDataUrl) {
+          const img = document.createElement("img");
+          img.src = opts.frameDataUrl;
+          img.alt = "Captured camera frame";
+          img.className = "thumb";
+          div.appendChild(img);
+        }
+        chatLog.appendChild(div);
+        chatLog.scrollTop = chatLog.scrollHeight;
+      }
+
+      async function startCamera() {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
+            audio: false,
+          });
+          video.srcObject = mediaStream;
+          cameraActive = true;
+          camBadge.textContent = "Camera: live (idle until Look & Read)";
+        } catch (err) {
+          cameraActive = false;
+          camBadge.textContent = `Camera unavailable: ${err.message}`;
+        }
+      }
+
+      async function setPhoneTorch(on) {
+        if (!mediaStream) return false;
+        const track = mediaStream.getVideoTracks()[0];
+        if (!track || typeof track.getCapabilities !== "function") return false;
+        try {
+          const caps = track.getCapabilities();
+          if (caps && caps.torch) {
+            await track.applyConstraints({ advanced: [{ torch: Boolean(on) }] });
+            return true;
+          }
+        } catch (_) {}
+        return false;
+      }
+
+      function captureFrameJpeg() {
+        if (!cameraActive || video.videoWidth === 0) return null;
+        const maxWidth = 800;
+        const scale = Math.min(1, maxWidth / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        camFlash.style.opacity = "0.55";
+        setTimeout(() => { camFlash.style.opacity = "0"; }, 180);
+        return canvas.toDataURL("image/jpeg", 0.72);
+      }
+
+      function getGpsCoords({ display = false, precise = true } = {}) {
+        return new Promise((resolve) => {
+          const unavailable = { lat: null, lng: null };
+          let finished = false;
+          let timeout;
+          const finish = (coords, error) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timeout);
+            if (display) locationStatus.textContent = error || formatLocation(coords);
+            resolve(coords);
+          };
+          if (display) locationStatus.textContent = "Getting your location…";
+          if (!navigator.geolocation) { finish(unavailable, "This browser cannot read location."); return; }
+          timeout = setTimeout(() => finish(unavailable, "Location timed out. Try again."), 12000);
+          navigator.geolocation.getCurrentPosition(
+            (pos) => finish(positionPayload(pos)),
+            (error) => finish(unavailable, {
+              1: "Location access is blocked by the browser or system.",
+              2: "The browser could not determine your location.",
+              3: "Location timed out. Try again.",
+            }[error.code] || "Location is unavailable."),
+            { enableHighAccuracy: precise, timeout: 11000, maximumAge: 3000 }
+          );
+        });
+      }
+
+      function formatLocation({ lat, lng, accuracy }) {
+        const reading = `${lat.toFixed(4)}, ${lng.toFixed(4)} · accuracy ±${Math.ceil(accuracy)} m`;
+        return accuracy <= 40 ? reading : `${reading} · walking guidance needs ±40 m or better`;
+      }
+
+      document.getElementById("check-location").addEventListener("click", () => getGpsCoords({ display: true, precise: false }));
+
+      function positionPayload(pos) {
+        return { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, timestamp: pos.timestamp / 1000 };
+      }
+
+      async function postNavigation(body) {
+        const response = await fetch("/api/nav", {
+          method: "POST", signal: AbortSignal.timeout(16000),
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        return response.json();
+      }
+
+      function renderNavigation(nav) {
+        const statuses = { gps_lost: "GPS unavailable · guidance paused", off_route: "Off route · guidance paused", rerouting: "Updating walking route", arrived: "Near destination", selecting: "Choose a destination" };
+        statNav.textContent = statuses[nav.status] || (nav.active ? `To ${nav.destination} (${nav.etaMin} min)` : "Idle");
+        const selectionId = nav.selectionId ?? null;
+        if (selectionId !== navSelectionId) {
+          navSelectionId = selectionId;
+          navChoicesElement.replaceChildren();
+          navChoicesElement.hidden = !nav.choices?.length;
+          for (const [index, label] of (nav.choices || []).entries()) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "btn-secondary";
+            button.textContent = `${index + 1}. ${label}`;
+            button.addEventListener("click", () => askBrain(`option ${index + 1}`, false));
+            navChoicesElement.appendChild(button);
+          }
+        }
+        if (nav.active && navWatch === null && navigator.geolocation) {
+          const epoch = ++navWatchEpoch;
+          navWatch = navigator.geolocation.watchPosition((position) => {
+            if (epoch !== navWatchEpoch) return;
+            clearTimeout(navFixTimer);
+            navFixTimer = setTimeout(() => reportNavigationFix({ action: "gps_lost" }, epoch), 16000);
+            if (Date.now() - navLastSent >= 2500) {
+              const coords = positionPayload(position);
+              locationStatus.textContent = formatLocation(coords);
+              reportNavigationFix({ action: "position", ...coords }, epoch);
+            }
+          }, () => reportNavigationFix({ action: "gps_lost" }, epoch), {
+            enableHighAccuracy: true, timeout: 12000, maximumAge: 3000,
+          });
+          navFixTimer = setTimeout(() => reportNavigationFix({ action: "gps_lost" }, epoch), 16000);
+        } else if (!nav.active && navWatch !== null) {
+          stopNavigationWatch();
+        }
+      }
+
+      function stopNavigationWatch() {
+        if (navWatch !== null) navigator.geolocation.clearWatch(navWatch);
+        navWatch = null;
+        clearTimeout(navFixTimer);
+        ++navWatchEpoch;
+        navFixRequest = false;
+        navLastSent = 0;
+        pendingNavNotice = "";
+      }
+
+      async function reportNavigationFix(body, epoch) {
+        if (epoch !== navWatchEpoch) return;
+        if (navFixRequest) {
+          if (body.action === "gps_lost") navFixTimer = setTimeout(() => reportNavigationFix(body, epoch), 1000);
+          return;
+        }
+        navFixRequest = true;
+        navLastSent = Date.now();
+        try {
+          const result = await postNavigation(body);
+          if (epoch !== navWatchEpoch) return;
+          renderNavigation(result.nav);
+          if (result.spoken) announceNavigation(result.spoken);
+        } catch (_) {
+          if (epoch === navWatchEpoch) {
+            statNav.textContent = "Connection lost · guidance paused";
+            pendingNavNotice = "";
+          }
+        } finally {
+          if (epoch === navWatchEpoch) navFixRequest = false;
+        }
+      }
+
+      async function announceNavigation(text) {
+        if (sosPending || ["SPEAKING", "PROCESSING", "RECORDING"].includes(agentState)) {
+          pendingNavNotice = text;
+          return;
+        }
+        pendingNavNotice = "";
+        const generation = ++turnGeneration;
+        stopBrowserRecognition();
+        addMessage("assistant", text, { badgeText: "Navigation", badgeClass: "act" });
+        try { await speakAsync(text, langSelect.value, generation); }
+        finally { if (generation === turnGeneration) resumeAfterTurn(); }
+      }
+
+      // --- TTS: Amazon Polly Neural (en-IN / hi-IN) + Browser TTS fallback ---
+      function speakWithBrowserAsync(text, lang) {
+        return new Promise((resolve) => {
+          if (!text || !window.speechSynthesis) { resolve(); return; }
+          let settled = false;
+          let guardInterval = null;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            if (guardInterval) clearInterval(guardInterval);
+            if (cancelActiveSpeech === finish) cancelActiveSpeech = null;
+            resolve();
+          };
+          cancelActiveSpeech = finish;
+
+          window.speechSynthesis.cancel();
+          const utt = new SpeechSynthesisUtterance(text);
+          utt.lang = lang;
+          utt.rate = speechRate;
+          const voices = window.speechSynthesis.getVoices();
+          const match = voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase())
+            || voices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+          if (match) utt.voice = match;
+          utt.onend = finish;
+          utt.onerror = finish;
+          window.speechSynthesis.speak(utt);
+
+          const startedAt = Date.now();
+          guardInterval = setInterval(() => {
+            const elapsed = Date.now() - startedAt;
+            if (elapsed > 45000) window.speechSynthesis.cancel();
+            if (elapsed > 45000 || (elapsed > 1200 && !window.speechSynthesis.speaking)) finish();
+          }, 400);
+        });
+      }
+
+      async function speakAsync(text, lang, myGen) {
+        if (!text || myGen !== turnGeneration) return "none";
+        stopPlayback();
+        setAgentState("SPEAKING");
+        setStatus("Speaking...");
+        bargeInHoldMs = 0;
+
+        if (voiceBargeInChk.checked && !vadWorkletNode) {
+          await ensureVadWorkletRunning();
+        }
+
+        if (usePollyForLang(lang)) {
+          try {
+            const resp = await fetch("/api/tts", {
+              method: "POST",
+              signal: AbortSignal.timeout(10000),
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text, lang, rate: speechRate }),
+            });
+            if (myGen !== turnGeneration) return "interrupted";
+            const ct = resp.headers.get("content-type") || "";
+            if (resp.ok && ct.includes("audio/mpeg")) {
+              const blob = await resp.blob();
+              if (myGen !== turnGeneration) return "interrupted";
+              const url = URL.createObjectURL(blob);
+              await new Promise((resolve) => {
+                let settled = false;
+                const playbackTimeout = setTimeout(() => { pollyAudio.pause(); finish(); }, 45000);
+                const finish = () => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(playbackTimeout);
+                  URL.revokeObjectURL(url);
+                  if (cancelActiveSpeech === finish) cancelActiveSpeech = null;
+                  resolve();
+                };
+                cancelActiveSpeech = finish;
+                pollyAudio.onended = finish;
+                pollyAudio.onerror = finish;
+                pollyAudio.src = url;
+                pollyAudio.play().catch(finish);
+              });
+              return "Amazon Polly";
+            }
+          } catch (_) {}
+        }
+
+        if (myGen !== turnGeneration) return "interrupted";
+        await speakWithBrowserAsync(text, lang);
+        return "Browser TTS";
+      }
+
+      // --- SOS 5-Second Cancelable Flow ---
+      async function startSosCountdown(lang) {
+        if (sosPending) return;
+        sosPending = true;
+        sosSecondsLeft = 5;
+        sosBanner.classList.add("visible");
+        sosBannerText.textContent = 'Demo SOS ready — say "Cancel" to stop';
+        statSos.textContent = "Countdown pending";
+        playEarcon(980, 180);
+
+        const myGen = ++turnGeneration;
+        const warnText = "Demo SOS in 5 seconds. Say cancel to stop.";
+        addMessage("assistant", warnText, { badgeText: "SOS: 5s countdown", badgeClass: "safe" });
+        await speakAsync(warnText, lang, myGen);
+        if (myGen !== turnGeneration || !sosPending) return;
+        setAgentState("IDLE");
+        scheduleListening(ECHO_GUARD_MS);
+        sosBannerText.textContent = `Recording demo SOS in ${sosSecondsLeft}s — say "Cancel" to stop`;
+        statSos.textContent = `Demo in ${sosSecondsLeft}s`;
+        sosCountdownTimer = setInterval(async () => {
+          sosSecondsLeft -= 1;
+          if (sosSecondsLeft > 0) {
+            sosBannerText.textContent = `Recording demo SOS in ${sosSecondsLeft}s — say "Cancel" to stop`;
+            statSos.textContent = `Demo in ${sosSecondsLeft}s`;
+            playEarcon(880, 90);
+          } else {
+            clearSosCountdown();
+            stopBrowserRecognition();
+            await dispatchSosNow(lang);
+          }
+        }, 1000);
+      }
+
+      function clearSosCountdown() {
+        if (sosCountdownTimer) { clearInterval(sosCountdownTimer); sosCountdownTimer = null; }
+        sosPending = false;
+        sosBanner.classList.remove("visible");
+      }
+
+      async function cancelSosCountdown(lang) {
+        clearSosCountdown();
+        const myGen = ++turnGeneration;
+        stopBrowserRecognition();
+        stopPlayback();
+        setAgentState("PROCESSING");
+        try {
+          const resp = await fetch("/api/sos", {
+            method: "POST",
+            signal: AbortSignal.timeout(10000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "cancel" }),
+          });
+          if (!resp.ok) throw new Error(await resp.text());
+          const data = await resp.json();
+          await refreshState();
+          const ttsUsed = await speakAsync(data.spoken, lang, myGen);
+          if (myGen !== turnGeneration) return;
+          addMessage("assistant", data.spoken, { badgeText: "SOS: cancelled", badgeClass: "act", ttsUsed });
+          if (myGen === turnGeneration) resumeAfterTurn();
+        } catch (err) {
+          if (myGen === turnGeneration) resumeAfterTurn(800, `SOS cancellation request failed: ${err.message}`);
+        }
+      }
+
+      async function dispatchSosNow(lang) {
+        const myGen = ++turnGeneration;
+        setAgentState("PROCESSING");
+        try {
+          const gps = await getGpsCoords();
+          if (myGen !== turnGeneration) return;
+          const snap = captureFrameJpeg();
+          const resp = await fetch("/api/sos", {
+            method: "POST",
+            signal: AbortSignal.timeout(10000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "dispatch", lat: gps.lat, lng: gps.lng, imageBase64: snap }),
+          });
+          if (!resp.ok) throw new Error(await resp.text());
+          const data = await resp.json();
+          await refreshState();
+          const ttsUsed = await speakAsync(data.spoken, lang, myGen);
+          if (myGen !== turnGeneration) return;
+          addMessage("assistant", data.spoken, { badgeText: "SOS: DEMO ONLY", badgeClass: "safe", frameDataUrl: snap, ttsUsed });
+          if (myGen === turnGeneration) resumeAfterTurn();
+        } catch (err) {
+          if (myGen === turnGeneration) resumeAfterTurn(800, `Demo SOS failed: ${err.message}`);
+        }
+      }
+
+      function applyWakeWordGate(rawTranscript) {
+        const cleaned = rawTranscript.trim();
+        if (!cleaned) return { pass: false };
+        if (!wakeWordChk.checked || !handsFreeActive) return { pass: true, question: cleaned };
+        const now = Date.now();
+        const match = cleaned.match(WAKE_WORD_RE);
+        if (match) {
+          wakeWindowUntil = now + FOLLOWUP_WINDOW_MS;
+          const remainder = cleaned.slice(match[0].length).replace(/^[\s,.!?;:।—-]+/, "").trim();
+          if (!remainder) return { pass: false, wakeAckOnly: true };
+          return { pass: true, question: remainder };
+        }
+        if (now < wakeWindowUntil) {
+          return { pass: true, question: cleaned };
+        }
+        setStatus(`Standby — heard "${cleaned}" (say "Hey Aegis")`);
+        return { pass: false };
+      }
+
+      async function askBrain(rawTranscript, fromVoice = true) {
+        if (!rawTranscript.trim()) return;
+        if (sosPending) {
+          if (SOS_CANCEL_RE.test(rawTranscript.trim())) await cancelSosCountdown(langSelect.value);
+          else if (fromVoice && sosCountdownTimer) resumeAfterTurn(0);
+          return;
+        }
+
+        const choosing = navSelectionId !== null && /^(?:option|number)\s+(?:one|two|three|[123])[.!?]?$/i.test(rawTranscript.trim());
+        const gate = fromVoice && !choosing ? applyWakeWordGate(rawTranscript) : { pass: true, question: rawTranscript.trim() };
+        if (gate.wakeAckOnly) {
+          const myGen = ++turnGeneration;
+          stopBrowserRecognition();
+          playEarcon(880, 90);
+          await speakAsync("Yes?", langSelect.value, myGen);
+          if (myGen === turnGeneration) {
+            wakeWindowUntil = Date.now() + FOLLOWUP_WINDOW_MS;
+            resumeAfterTurn();
+          }
+          return;
+        }
+        if (!gate.pass) {
+          if (handsFreeActive && agentState !== "SPEAKING") resumeAfterTurn(150);
+          return;
+        }
+
+        if (lastInteractionAt && Date.now() - lastInteractionAt > HISTORY_TTL_MS) history = [];
+        lastInteractionAt = Date.now();
+
+        const cleanQ = gate.question;
+        const myGen = ++turnGeneration;
+        const lang = langSelect.value;
+
+        stopBrowserRecognition();
+        stopPlayback();
+        setAgentState("PROCESSING");
+        addMessage("user", cleanQ);
+        setStatus("Processing command...");
+        playEarcon(520, 65);
+
+        const localTime = new Date().toLocaleString("en-IN", {
+          weekday: "long", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+        });
+
+        try {
+          const option = cleanQ.match(/^(?:option\s+|number\s+)?(one|two|three|[123])[.!?]?$/i);
+          let result;
+          if (window.caneBLE && /^(?:(?:stop|disable|disarm)(?: the)? (?:cane|motors?|drive)|disarm)[.!?]?$/i.test(cleanQ.trim())) {
+            result = {action:"cane", params:{type:"disarm"}};
+          } else if (window.caneBLE?.active() && /^(?:cane status|sensor status)[.!?]?$/i.test(cleanQ.trim())) {
+            result = {action:"cane", params:{type:"status"}};
+          } else if (navSelectionId !== null && option) {
+            const choices = { one: 1, two: 2, three: 3 };
+            const choice = choices[option[1].toLowerCase()] || Number(option[1]);
+            result = { action: "nav", params: { type: "select", choice, selectionId: navSelectionId } };
+          } else {
+            const r1 = await fetch("/api/chat", {
+              method: "POST",
+              signal: AbortSignal.timeout(30000),
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ question: cleanQ, history, lang, localTime, hasCamera: cameraActive, imageBase64: null }),
+            });
+            if (!r1.ok) throw new Error(await r1.text());
+            result = await r1.json();
+          }
+          if (myGen !== turnGeneration) return;
+          if (fromVoice && handsFreeActive && result.unrecognized) {
+            resumeAfterTurn(150);
+            return;
+          }
+
+          let capturedFrame = null;
+          let spoken = result.reply || "";
+          let effectiveLang = lang;
+          let badgeText = null;
+          let badgeClass = "act";
+
+          if (result.action === "need_camera") {
+            setStatus(`Looking (${result.reason})...`);
+            playEarcon(880, 90);
+            capturedFrame = captureFrameJpeg();
+            if (!capturedFrame) {
+              spoken = "I couldn't grab a camera frame.";
+            } else {
+              const r2 = await fetch("/api/chat", {
+                method: "POST",
+                signal: AbortSignal.timeout(30000),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ question: cleanQ, history, lang, localTime, hasCamera: true, imageBase64: capturedFrame }),
+              });
+              if (myGen !== turnGeneration) return;
+              if (!r2.ok) throw new Error(await r2.text());
+              result = await r2.json();
+              spoken = result.reply || "";
+            }
+          } else if (result.action === "sos") {
+            const sub = result.params?.type;
+            if (sub === "trigger") { await startSosCountdown(lang); return; }
+            if (sub === "cancel") { await cancelSosCountdown(lang); return; }
+          } else if (result.action === "cane") {
+            const sub = result.params?.type;
+            badgeText = `Cane: ${sub}`;
+            if (sub === "lights_on") await setPhoneTorch(true);
+            if (sub === "lights_off") await setPhoneTorch(false);
+            if (myGen !== turnGeneration) return;
+            if (window.caneBLE && sub === "disarm") {
+              spoken = window.caneBLE.stop();
+            } else if (window.caneBLE?.active() && sub === "status") {
+              spoken = window.caneBLE.status();
+            } else {
+            const rc = await fetch("/api/cane", {
+              method: "POST",
+              signal: AbortSignal.timeout(10000),
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: sub }),
+            });
+            if (!rc.ok) throw new Error(await rc.text());
+            const cdata = await rc.json();
+            await refreshState();
+            spoken = cdata.spoken || spoken;
+            }
+          } else if (result.action === "nav") {
+            const sub = result.params?.type;
+            badgeText = `Nav: ${sub}`;
+            let gps = {};
+            if (["start", "stop", "select"].includes(sub)) stopNavigationWatch();
+            if (["where_am_i", "start", "select"].includes(sub)) {
+              setStatus("Checking GPS...");
+              gps = await getGpsCoords({ display: true });
+            }
+            if (myGen !== turnGeneration) return;
+            const ndata = await postNavigation({
+              ...gps, action: sub, destination: result.params.destination,
+              choice: result.params.choice, selectionId: result.params.selectionId,
+            });
+            if (myGen !== turnGeneration) return;
+            renderNavigation(ndata.nav);
+            spoken = ndata.spoken || spoken;
+          } else if (result.action === "control") {
+            const sub = result.params?.type;
+            const val = result.params?.value;
+            badgeText = `Control: ${sub}`;
+            if (sub === "stop") {
+              addMessage("assistant", "(Paused hands-free)", { badgeText, badgeClass: "act" });
+              await stopHandsFree();
+              return;
+            }
+            if (sub === "set_language" && ["en-IN", "hi-IN", "te-IN"].includes(val)) {
+              langSelect.value = val;
+              effectiveLang = val;
+              const langAck = {
+                "en-IN": "Switched to English.",
+                "hi-IN": "हिन्दी चालू है। अब आप हिन्दी में बोल सकते हैं।",
+                "te-IN": "తెలుగుకు మార్చాను. ఇప్పుడు తెలుగులో మాట్లాడండి.",
+              };
+              spoken = langAck[val];
+            }
+            if (sub === "set_rate") {
+              if (val === "slower") speechRate = Math.max(0.7, +(speechRate - 0.15).toFixed(2));
+              else if (val === "faster") speechRate = Math.min(1.4, +(speechRate + 0.15).toFixed(2));
+              else speechRate = 1.0;
+              pillRate.textContent = `Rate: ${speechRate.toFixed(2)}x`;
+              spoken = spoken || `Speaking speed set to ${val}.`;
+            }
+          }
+
+          if (myGen !== turnGeneration) return;
+
+          history.push({ role: "user", content: cleanQ });
+          if (spoken) history.push({ role: "assistant", content: spoken });
+          if (history.length > 10) history = history.slice(-10);
+
+          const ttsUsed = await speakAsync(spoken, effectiveLang, myGen);
+          if (myGen !== turnGeneration) return;
+
+          addMessage("assistant", spoken || "(Done)", {
+            badgeText,
+            badgeClass,
+            usedCamera: result.usedCamera,
+            safetyFiltered: result.safetyFiltered,
+            frameDataUrl: capturedFrame,
+            ttsUsed,
+          });
+
+          if (fromVoice && wakeWordChk.checked && handsFreeActive) wakeWindowUntil = Date.now() + FOLLOWUP_WINDOW_MS;
+          resumeAfterTurn();
+        } catch (err) {
+          if (myGen !== turnGeneration) return;
+          addMessage("assistant", `Error: ${err.message}`, { badgeText: "Error", badgeClass: "safe" });
+          setStatus("Request failed — check server logs and AWS credentials");
+          resumeAfterTurn(1000);
+        }
+      }
+
+      function resumeAfterTurn(delayMs = ECHO_GUARD_MS, status = "Ready.") {
+        setAgentState("IDLE");
+        if (pendingNavNotice && !sosPending) {
+          void announceNavigation(pendingNavNotice);
+          return;
+        }
+        if (handsFreeActive || sosPending) {
+          setStatus(status === "Ready." ? "Resuming listening..." : status);
+          scheduleListening(delayMs);
+        } else {
+          setStatus(status);
+          if (!voiceBargeInChk.checked) teardownVadWorklet();
+        }
+      }
+
+      // --- AudioWorklet + VAD for Amazon Transcribe Streaming & Voice Barge-In ---
+      function concatInt16Frames(frames) {
+        const total = frames.reduce((s, f) => s + f.length, 0);
+        const merged = new Int16Array(total);
+        let off = 0;
+        for (const f of frames) { merged.set(f, off); off += f.length; }
+        return merged.buffer;
+      }
+
+      async function ensureVadWorkletRunning() {
+        if (vadWorkletNode) return true;
+        const generation = turnGeneration;
+        if (micSetup?.generation === generation) return micSetup.ready;
+        const ready = openVadWorklet(generation);
+        micSetup = { generation, ready };
+        try { return await ready; }
+        finally { if (micSetup?.ready === ready) micSetup = null; }
+      }
+
+      async function openVadWorklet(generation) {
+        let stream;
+        let context;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+            video: false,
+          });
+          if (generation !== turnGeneration) return false;
+          context = new (window.AudioContext || window.webkitAudioContext)();
+          await context.audioWorklet.addModule("/static/pcm-vad-processor.js");
+          if (generation !== turnGeneration) return false;
+          const source = context.createMediaStreamSource(stream);
+          const node = new AudioWorkletNode(context, "pcm-vad-processor");
+          node.port.onmessage = (ev) => {
+            if (vadWorkletNode === node) onVadFrame(ev.data.rms, ev.data.pcm);
+          };
+          source.connect(node);
+          const silentGain = context.createGain();
+          silentGain.gain.value = 0;
+          node.connect(silentGain);
+          silentGain.connect(context.destination);
+          vadAudioCtx = context;
+          vadMicStream = stream;
+          vadWorkletNode = node;
+          stream.getAudioTracks().forEach((track) => track.addEventListener("ended", () => {
+            if (vadMicStream === stream) stopHandsFree("Microphone disconnected. Start hands-free to reconnect.");
+          }));
+          return true;
+        } catch (err) {
+          if (generation === turnGeneration) await stopHandsFree(`Microphone unavailable: ${err.message}`);
+          return false;
+        } finally {
+          if (vadMicStream !== stream) stream?.getTracks().forEach((track) => track.stop());
+          if (vadAudioCtx !== context) context?.close().catch(() => {});
+        }
+      }
+
+      function teardownVadWorklet() {
+        try { vadWorkletNode?.disconnect(); } catch (_) {}
+        vadWorkletNode = null;
+        vadMicStream?.getTracks().forEach((t) => t.stop());
+        vadMicStream = null;
+        vadAudioCtx?.close().catch(() => {});
+        vadAudioCtx = null;
+        resetVadBuffers();
+        meterFill.style.width = "0%";
+      }
+
+      function resetVadBuffers() {
+        preRollFrames = [];
+        utteranceFrames = [];
+        speechHoldMs = 0;
+        silenceMs = 0;
+        utteranceMs = 0;
+        bargeInHoldMs = 0;
+      }
+
+      function onVadFrame(rms, pcmFrame) {
+        const thresh = getVadThreshold();
+        meterFill.style.width = `${Math.min(100, (rms / 0.12) * 100)}%`;
+        meterFill.style.background = rms >= thresh ? "var(--red)" : "var(--green)";
+
+        if (agentState === "SPEAKING" && voiceBargeInChk.checked) {
+          if (rms >= thresh * 2.5) {
+            bargeInHoldMs += FRAME_MS;
+            if (bargeInHoldMs >= BARGE_IN_HOLD_MS) { bargeInHoldMs = 0; triggerBargeIn(); }
+          } else {
+            bargeInHoldMs = 0;
+          }
+          return;
+        }
+
+        if (!useBackendStt(langSelect.value)) return;
+
+        if (agentState === "LISTENING") {
+          preRollFrames.push(pcmFrame);
+          if (preRollFrames.length > PRE_ROLL_FRAMES) preRollFrames.shift();
+          if (rms >= thresh) {
+            speechHoldMs += FRAME_MS;
+            if (speechHoldMs >= SPEECH_START_MS) {
+              utteranceFrames = preRollFrames.slice();
+              preRollFrames = [];
+              silenceMs = 0;
+              utteranceMs = utteranceFrames.length * FRAME_MS;
+              setAgentState("RECORDING");
+              setStatus("Hearing you… pause to finish the command.");
+            }
+          } else {
+            speechHoldMs = 0;
+          }
+          return;
+        }
+
+        if (agentState === "RECORDING") {
+          utteranceFrames.push(pcmFrame);
+          utteranceMs += FRAME_MS;
+          silenceMs = rms >= thresh ? 0 : silenceMs + FRAME_MS;
+          if (silenceMs >= (sosPending ? 400 : SILENCE_END_MS) || utteranceMs >= MAX_UTTERANCE_MS) {
+            const pcmBuffer = concatInt16Frames(utteranceFrames);
+            resetVadBuffers();
+            submitPcmForStt(pcmBuffer);
+          }
+        }
+      }
+
+      async function submitPcmForStt(pcmBuffer) {
+        const myGen = ++turnGeneration;
+        setAgentState("PROCESSING");
+        setStatus("Transcribing speech…");
+        if (singleShotVad && !handsFreeActive) {
+          singleShotVad = false;
+          if (!voiceBargeInChk.checked) teardownVadWorklet();
+        }
+        try {
+          const lang = encodeURIComponent(langSelect.value);
+          const resp = await fetch(`/api/stt?lang=${lang}&sample_rate=16000`, {
+            method: "POST",
+            signal: AbortSignal.timeout(12000),
+            headers: { "Content-Type": "application/octet-stream" },
+            body: pcmBuffer,
+          });
+          if (myGen !== turnGeneration) return;
+          if (!resp.ok) throw new Error(await resp.text());
+          const data = await resp.json();
+          if (data.transcript && data.transcript.trim()) {
+            await askBrain(data.transcript, true);
+          } else {
+            resumeAfterTurn(250, data.reason || "Didn't catch any speech.");
+          }
+        } catch (err) {
+          if (myGen !== turnGeneration) return;
+          await stopHandsFree(`Speech recognition failed: ${err.message}`);
+        }
+      }
+
+      // --- Browser STT Fallback (used for te-IN or when STT_PROVIDER=browser) ---
+      function stopBrowserRecognition() {
+        if (listenTimer) { clearTimeout(listenTimer); listenTimer = null; }
+        if (recognition) {
+          const r = recognition;
+          recognition = null;
+          try { r.onend = null; r.onerror = null; r.onresult = null; r.abort(); } catch (_) {}
+        }
+      }
+
+      function startBrowserRecognitionOnce() {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) { stopHandsFree("Browser speech recognition is unavailable for this language. You can still type commands."); return; }
+        stopBrowserRecognition();
+
+        const rec = new SR();
+        recognition = rec;
+        rec.lang = langSelect.value;
+        rec.interimResults = false;
+        rec.continuous = false;
+        rec.maxAlternatives = 1;
+
+        setAgentState("LISTENING");
+        const waitingWake = wakeWordChk.checked && handsFreeActive && Date.now() >= wakeWindowUntil && !sosCountdownTimer;
+        setStatus(sosCountdownTimer
+          ? 'SOS countdown active — say "Cancel" to stop!'
+          : (waitingWake ? `Standby (Browser STT ${rec.lang}) — say "Hey Aegis"...` : `Listening (Browser STT ${rec.lang})...`));
+
+        rec.onspeechstart = () => { if (recognition === rec) setAgentState("RECORDING"); };
+        rec.onresult = (ev) => {
+          if (recognition !== rec) return;
+          const transcript = ev.results[0][0].transcript;
+          stopBrowserRecognition();
+          askBrain(transcript, true);
+        };
+        rec.onerror = (ev) => {
+          if (recognition !== rec) return;
+          if (ev.error === "not-allowed" || ev.error === "service-not-allowed" || ev.error === "audio-capture") {
+            stopHandsFree(`Microphone unavailable (${ev.error}).`);
+          } else if (ev.error === "network") {
+            stopHandsFree("Browser speech recognition could not reach its service.");
+          }
+        };
+        rec.onend = () => {
+          if (recognition !== rec) return;
+          recognition = null;
+          if ((handsFreeActive || sosCountdownTimer) && (agentState === "LISTENING" || agentState === "RECORDING")) {
+            scheduleListening(220);
+          } else if (!handsFreeActive && agentState !== "PROCESSING" && agentState !== "SPEAKING") {
+            setAgentState("IDLE");
+            setStatus("Didn't catch any speech. Press Speak to try again.");
+          }
+        };
+        try { rec.start(); } catch (err) { stopHandsFree(`Could not start speech recognition: ${err.message}`); }
+      }
+
+      function scheduleListening(delayMs = 0) {
+        if (listenTimer) clearTimeout(listenTimer);
+        const generation = turnGeneration;
+        listenTimer = setTimeout(async () => {
+          listenTimer = null;
+          await configReady;
+          if (generation !== turnGeneration) return;
+          if (agentState === "PROCESSING" || agentState === "SPEAKING") return;
+          const lang = langSelect.value;
+          if (useBackendStt(lang)) {
+            stopBrowserRecognition();
+            const ok = await ensureVadWorkletRunning();
+            if (!ok || generation !== turnGeneration) return;
+            resetVadBuffers();
+            setAgentState("LISTENING");
+            const waitingWake = wakeWordChk.checked && handsFreeActive && Date.now() >= wakeWindowUntil && !sosCountdownTimer;
+            setStatus(sosCountdownTimer
+              ? 'SOS countdown active — say "Cancel" to stop!'
+              : (waitingWake ? `Standby (${lang}) — say "Hey Aegis"...` : `Listening (${lang}) — speak and pause...`));
+          } else {
+            if (voiceBargeInChk.checked && !await ensureVadWorkletRunning()) return;
+            if (generation !== turnGeneration) return;
+            startBrowserRecognitionOnce();
+          }
+        }, delayMs);
+      }
+
+      async function startHandsFree() {
+        handsFreeActive = true;
+        wakeWindowUntil = 0;
+        handsFreeBtn.className = "btn-handsfree-on";
+        handsFreeBtn.textContent = "🟢 Hands-Free ON (Tap to Pause)";
+        void requestScreenWakeLock();
+        playEarcon(740, 80);
+        scheduleListening(100);
+      }
+
+      async function stopHandsFree(status = "Hands-free paused.") {
+        handsFreeActive = false;
+        singleShotVad = false;
+        ++turnGeneration;
+        if (sosPending) {
+          clearSosCountdown();
+          statSos.textContent = "Standby";
+        }
+        stopPlayback();
+        stopBrowserRecognition();
+        teardownVadWorklet();
+        handsFreeBtn.className = "btn-handsfree-off";
+        handsFreeBtn.textContent = "🟢 Start Hands-Free";
+        setAgentState("IDLE");
+        setStatus(status);
+        await releaseScreenWakeLock();
+      }
+
+      function triggerBargeIn() {
+        if (sosPending && !sosCountdownTimer) return;
+        ++turnGeneration;
+        stopPlayback();
+        stopBrowserRecognition();
+        playEarcon(920, 60);
+        wakeWindowUntil = Date.now() + FOLLOWUP_WINDOW_MS;
+        if (!handsFreeActive && useBackendStt(langSelect.value)) singleShotVad = true;
+        setAgentState("IDLE");
+        scheduleListening(80);
+      }
+
+      handsFreeBtn.addEventListener("click", () => handsFreeActive ? stopHandsFree() : startHandsFree());
+      talkBtn.addEventListener("click", () => {
+        if (agentState === "RECORDING" && useBackendStt(langSelect.value) && utteranceFrames.length > 0) {
+          const buf = concatInt16Frames(utteranceFrames);
+          resetVadBuffers();
+          submitPcmForStt(buf);
+        } else {
+          triggerBargeIn();
+        }
+      });
+      stopBtn.addEventListener("click", () => stopHandsFree());
+      cancelSosBtn.addEventListener("click", () => cancelSosCountdown(langSelect.value));
+      vadSlider.addEventListener("input", updateThresholdMarker);
+      langSelect.addEventListener("change", () => {
+        if (handsFreeActive && !sosPending && !["SPEAKING", "PROCESSING"].includes(agentState)) {
+          ++turnGeneration;
+          stopBrowserRecognition();
+          if (!useBackendStt(langSelect.value) && !voiceBargeInChk.checked) teardownVadWorklet();
+          setAgentState("IDLE");
+          scheduleListening(120);
+        }
+      });
+      wakeWordChk.addEventListener("change", () => { wakeWindowUntil = 0; });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.code === "Space" && document.activeElement !== textInput && document.activeElement?.tagName !== "BUTTON") {
+          e.preventDefault();
+          triggerBargeIn();
+        }
+      });
+
+      sendBtn.addEventListener("click", () => { const q = textInput.value; textInput.value = ""; askBrain(q, false); });
+      textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendBtn.click(); });
+
+      simFaultBtn.addEventListener("click", async () => {
+        await fetch("/api/cane", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sim_update", patch: { fault: "drop_off", batteryPct: 24 } }),
+        });
+        await refreshState();
+      });
+
+      simResetBtn.addEventListener("click", async () => {
+        await fetch("/api/cane", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sim_update", patch: { connected: true, batteryPct: 82, mode: "assisted", fault: null, lightsOn: false } }),
+        });
+        await setPhoneTorch(false);
+        await refreshState();
+      });
+
+      async function loadConfig() {
+        updateThresholdMarker();
+        try {
+          const resp = await fetch("/api/config", { signal: AbortSignal.timeout(5000) });
+          appConfig = await resp.json();
+          document.getElementById("pill-brain").textContent =
+            `Brain: ${appConfig.brainProvider} (${appConfig.routerModel})`;
+          document.getElementById("pill-speech").textContent =
+            `STT: ${appConfig.sttProvider} · TTS: ${appConfig.ttsProvider}`;
+        } catch (_) {}
+      }
+
+      const configReady = loadConfig();
+      async function init() {
+        await configReady;
+        await refreshState();
+        await startCamera();
+      }
+
+      init();
+    </script>
+<!-- Sarathi BLE -->
+    <script>
+/* Local Web Bluetooth central. The packaging script embeds this file into index.html. */
+(function (root) {
+  const uuid=n=>'bf08110'+n+'-5aaa-4911-a231-8885a4115210';
+  const labels=['Calibration needed','No current warning','Obstacle ahead','Possible drop. Stop','Possible step or blocked floor sensor. Stop','Sensor fault. Stop','Object detected by sonar. Stop','Sensors disagree. Stop','Drive inhibited','Caution'];
+  function crc(b) {
+    let c=65535;
+    for (const x of b) {
+      c^=x<<8;
+      for(let j=0;j<8;j++)c=((c<<1)^((c&32768)?0x1021:0))&65535;
+    }
+    return c;
+  }
+  class Codec {
+    decode(b) {
+      const v=new DataView(b.buffer,b.byteOffset,b.length);
+      if(b.length!==20 || b[0]!==1 || crc(b.slice(0,18))!==v.getUint16(18,true))throw Error('Invalid frame');
+      const id=v.getUint32(1,true),seq=v.getUint16(5,true),delta=this.last?(seq-this.last.seq)&65535:1;
+      const mm=[8,10,12,14].map(i=>v.getUint16(i,true)), pwm=v.getInt8(16);
+      if(!id || (this.last&&this.last.id!==id)||!delta||delta>=32768||!labels[b[7]]||b[17]>3||Math.abs(pwm)>64||Math.max(...mm)>4000)throw Error('Rejected frame');
+      return this.last={id,seq,code:b[7],text:labels[b[7]],mm,pwm,armed:!!(b[17]&1),live:!!(b[17]&2),missing:delta-1};
+    }
+    reply(stop=false){
+      const b=new Uint8Array(10),v=new DataView(b.buffer);
+      b[0]=1;v.setUint32(1,this.last.id,true);v.setUint16(5,this.last.seq,true);b[7]=+stop;
+      v.setUint16(8,crc(b.slice(0,8)),true);return b;
+    }
+  }
+  if(typeof module!=='undefined'){module.exports={Codec,crc};return;}
+  const el=id=>document.getElementById(id), status=el('ble-state'), pair=el('ble-pair');
+  let device,rx,codec,seen=0,lastCode=-1,busy=false,halt=false,ever=false;
+  const show=s=>status.textContent=s;
+  function close(){
+    if(device?.gatt.connected)device.gatt.disconnect();
+    rx=null;seen=0;pair.disabled=false;show('Disconnected. Verify the physical stop.');
+  }
+  async function write(){
+    if(!rx||!codec.last||busy)return;
+    busy=true;
+    const stopping=halt;
+    try{await rx.writeValueWithResponse(codec.reply(stopping));}
+    catch{close();}
+    finally{busy=false;if(!stopping&&halt&&rx)void write();}
+  }
+  root.caneBLE={
+    active:()=>ever,
+    status:()=>seen&&performance.now()-seen<500?status.textContent:'No recent cane telemetry. Check the physical stop.',
+    stop:()=>{
+      halt=true;
+      if(!rx||!codec?.last)return 'No live cane connection. Use the physical stop.';
+      void write();return 'Stop requested. Verify the physical stop.';
+    }
+  };
+  pair.onclick=async()=>{
+    pair.disabled=true;
+    try{
+      if(!navigator.bluetooth)throw Error('Web Bluetooth unavailable. Use a supported secure browser.');
+      device=await navigator.bluetooth.requestDevice({filters:[{name:'Sarathi-S3'}],optionalServices:[uuid(0)]});
+      ever=true;codec=new Codec();halt=false;lastCode=-1;
+      device.addEventListener('gattserverdisconnected',()=>{if(!device.gatt.connected)close();},{once:true});
+      const service=await (await device.gatt.connect()).getPrimaryService(uuid(0));
+      rx=await service.getCharacteristic(uuid(2));
+      const tx=await service.getCharacteristic(uuid(1));
+      tx.addEventListener('characteristicvaluechanged',ev=>{
+        const v=ev.target.value;
+        let msg;
+        try{msg=codec.decode(new Uint8Array(v.buffer,v.byteOffset,v.byteLength));}catch{return;}
+        seen=performance.now();void write();
+        const [left,right,floor,sonar]=msg.mm;
+        show(msg.text+'. '+(msg.armed?'Armed':'Disarmed')+'. Left '+left+', right '+right+', floor '+floor+', sonar '+sonar+' mm. PWM '+msg.pwm+'.');
+        if(msg.code!==lastCode && msg.code>=2 && msg.code<=8){
+          void speakWithBrowserAsync(msg.text,'en-IN');
+        }
+        lastCode=msg.code;
+      });
+      show('Waiting for data');await tx.startNotifications();
+    }catch(e){close();show('Connection failed. '+e.message);}
+  };
+  el('ble-stop').onclick=()=>show(root.caneBLE.stop());
+  setInterval(()=>{if(seen&&performance.now()-seen>500)close();},100);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&rx){root.caneBLE.stop();close();}});
+})(globalThis);
+</script>
+  </body>
+</html>
