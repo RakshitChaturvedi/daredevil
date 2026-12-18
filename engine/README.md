@@ -1,4 +1,4 @@
-# AEGIS Observe Front 2 • ESP32-S3 N16R8
+# Sarathi • ESP32-S3 N16R8
 
 Open this directory in VS Code with PlatformIO. The PDF observation policy is retained with changed sensor roles. Schema 2 is incompatible with the old schema 1 collector. No AWS, phone, sonar or motor supply required.
 
