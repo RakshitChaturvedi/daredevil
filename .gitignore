@@ -1,0 +1,101 @@
+# ==========================================
+# AWS & Secrets (Critical)
+# ==========================================
+voice_agent/.env
+voice_agent/.env.*
+voice_agent/__pycache__
+__pycache__/
+*.py[cod]
+
+
+.env
+.env.*
+!.env.example
+.aws/
+*credentials*
+*.pem
+*.key
+.agents 
+
+# AWS SAM / Serverless / Lambda builds
+.aws-sam/
+.serverless/
+packaged.yaml
+samconfig.toml
+*.zip
+
+# AWS CDK
+cdk.out/
+cdk.context.json
+
+# Terraform (if used with AWS)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# ==========================================
+# Python Bytecode & Packaging
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ==========================================
+# Virtual Environments
+# ==========================================
+venv/
+.venv/
+env/
+ENV/
+.python-version
+
+# ==========================================
+# Testing, Linting & Type Checking
+# ==========================================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# ==========================================
+# Logs, Databases & Local Data
+# ==========================================
+*.log
+logs/
+*.sqlite3
+*.db
+
+# ==========================================
+# IDEs & OS Files
+# ==========================================
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

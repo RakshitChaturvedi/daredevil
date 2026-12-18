@@ -23,6 +23,7 @@ struct Decision {
  Ms fa=-1,ga=-1;
  int zones[3]={-1,-1,-1};
  int count=0,zeros=0,missing=0,twiceMedian=-1;
+ bool beamBlocked=false;
  bool forward=false;int terrain=0;
  char reasons[420]={};
  void add(const char* r){
@@ -32,6 +33,22 @@ struct Decision {
     strcat(reasons,s);
  }
 };
+// Project the floor ray onto the forward axis. In the Webots mount the
+// grid origin is 54 mm behind the floor sensor, pitched down 24 degrees.
+// Require vertical extent in a central column, not one isolated return.
+inline bool verticalFace(const Grid& g,int floorMM,int limit){
+ const int expected=(914*floorMM+500)/1000+54;
+ const int tolerance=65; // mm, provisional for this mount
+ for(int col=1;col<=2;col++){
+   int consecutive=0;
+   for(int i=col;i<16;i+=4){
+     int x=g.mm[i];
+     consecutive=(x>0&&x<=limit&&x>=expected-tolerance&&x<=expected+tolerance)?consecutive+1:0;
+     if(consecutive>=2)return true;
+   }
+ }
+ return false;
+}
 class Engine {
  Ms pf=-1,pg=-1,rf=-1,rg=-1,pt=-1,gt=-1;
  int nearRun=0,farRun=0,clearRun=0,groundClear=0;
@@ -95,6 +112,9 @@ class Engine {
      if(groundClear>=p.recover)groundLatch=0;
    }
    d.forward=nearLatch&&okG;d.terrain=okF?groundLatch:0;
+   // Keep the terrain latch intact. Only refine the warning, never release drive.
+   d.beamBlocked=okF&&okG&&!skewed&&d.terrain<=0&&f.mm<=p.baseline-p.change&&verticalFace(g,f.mm,p.nearMM);
+   if(d.beamBlocked)d.add("vertical_face");
    if(d.forward||nearRun)d.add("near_target");
    if(lastPlus||lastMinus||d.terrain)d.add("floor_change");
    bool quiet=okF&&okG&&!hard&&!partial&&!nearRun&&!d.forward&&!d.terrain&&!lastPlus&&!lastMinus&&pos[0]>=p.release;
@@ -103,6 +123,7 @@ class Engine {
    if(manual){*this=Engine();return d;}
    if(hard||(partial&&cal&&!timeUnknown)){d.state="degraded";d.cue="sensor_fault";}
    else if(timeUnknown||!cal||!pose)return d;
+   else if(d.beamBlocked){d.state="hazard";d.hazard="forward_obstacle";d.cue="obstacle";}
    else if(d.terrain||d.forward){
      d.state="hazard";d.hazard=d.terrain>0?"possible_drop":d.terrain<0?"possible_step":"forward_obstacle";
      d.cue=d.terrain?"ground_warning":"obstacle";
