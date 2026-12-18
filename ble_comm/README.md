@@ -1,10 +1,10 @@
 # Connected Sarathi bench build
 
-Use the directory containing voice_agent, engine, ble_comm, sensor_fusion, safety_supervisor and steering_controller. The ZIP includes the changed phone page and its test harness. Keep your existing voice backend. No cloud deployment, flash or account is required for the tests. No haptics are used.
+Use the directory containing voice_agent, engine, ble_comm, sensor_fusion, safety_supervisor and steering_controller. This includes the changed phone page and its test harness. Keeping the existing voice backend. No cloud deployment, flash or account is required for the tests. No haptics are used.
 
 ## Repeat the tests on Windows
 
-Open PowerShell in this directory. The scripts require standard Python 3, Node with node:test, and g++. The runner looks for the existing Webots Windows compiler and bundled Node. If Python is not on PATH, run .\test_connected.ps1 through PowerShell or use the full Python path. Source tests regenerate JSON and CSV reports. Keep the original ZIP if comparing runs.
+Open PowerShell in this directory. The scripts require standard Python 3, Node with node:test, and g++. The runner looks for the existing Webots Windows compiler and bundled Node. If Python is not on PATH, run .\test_connected.ps1 through PowerShell or use the full Python path. Source tests regenerate JSON and CSV reports.
 
     python ble_comm/check.py
     python ble_comm/check.py --webots
