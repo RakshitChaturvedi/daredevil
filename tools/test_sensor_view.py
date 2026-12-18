@@ -1,6 +1,7 @@
 """Exercise live display input without a window or a serial device."""
 
 from collections import deque
+import json
 import unittest
 
 from capture_sensors import BenchDecoder
@@ -23,6 +24,18 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(self.view.grid, [241, 266, None, 0] * 4)
         self.assertEqual(self.view.samples[-1], (5, 104))
         self.assertEqual(tile(0), tile(None))
+
+    def test_schema_two_stream(self):
+        grid = dict(schema=2, kind="vl53l5cx", shape=[4, 4], order="serial_row_major",
+                    raw_mm=[240, None, 0, 5000] * 4, signal_per_spad=[101] * 16)
+        data = [dict(schema=2, kind="vl53l0x", raw_mm=690, timeout=False),
+                grid, dict(schema=2, kind="decision", raw_mm=21)]
+        buf = "".join(json.dumps(row) + "\n" for row in data).encode()
+        for start in range(0, len(buf), 19):
+            self.view.receive(buf[start:start + 19], 6)
+        self.assertEqual(self.view.samples[-1], (6, 690))
+        self.assertEqual(self.view.grid, grid["raw_mm"])
+        self.assertEqual(tile(5000), tile(None))
 
     def test_grid_adjustments(self):
         self.view.orient("mirror")

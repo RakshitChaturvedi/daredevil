@@ -1,4 +1,4 @@
-"""Local read-only AEGIS_Bench range display. Run after initializing the sensors.
+"""Local read-only Sarathi and AEGIS_Bench range display. Run after initializing the sensors.
 
     python tools/sensor_view.py COM11
 
@@ -15,7 +15,7 @@ from tkinter import messagebox
 import serial
 from serial.tools import list_ports
 
-from capture_sensors import BenchDecoder
+from capture_sensors import BenchDecoder, NATIVE_USB, in_range
 
 
 BG, PANEL, UNKNOWN = "#091521", "#122434", "#213544"
@@ -26,7 +26,7 @@ WINDOW = 20
 
 
 def tile(mm):
-    if not mm:
+    if not in_range(mm):
         return "—", UNKNOWN, DIM
     fill = next(color for edge, color, _ in RANGES if mm < edge)
     return f"{mm / 10:.1f}", fill, BG if mm < 800 else INK
@@ -77,7 +77,7 @@ class View:
                 if kind == "front":
                     self.grid = value
                 else:
-                    self.samples.append((now, value))
+                    self.samples.append((now, value if in_range(value) else None))
         if len(self.buffer) > 4096:
             self.buffer.clear()
             self.decoder = BenchDecoder()
@@ -112,7 +112,7 @@ class View:
         rect(20, 62, split - 6, h - 56, PANEL)
         rect(split + 6, 62, w - 20, h - 56, PANEL)
         text(40, 90, "Forward   /   cm", 18, weight="bold")
-        count = sum(bool(n) for n in grid)
+        count = sum(map(in_range, grid))
         text(split - 24, 90, f"{count} of 16 zones" if front_ok else "No fresh grid", 14, DIM, "e")
         order = "Raw order" if self.order == list(range(16)) else "Adjusted view"
         text(40, 116, f"VL53L5CX   •   {order}, orientation unverified", 13, DIM)
@@ -171,15 +171,17 @@ class View:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?")
+    parser.add_argument("--baud", type=int, choices=(115200, 460800), default=115200)
     args = parser.parse_args()
     root = tk.Tk()
     root.withdraw()
     ports = [p.device for p in list_ports.comports()
-             if (p.vid, p.pid) == (0x303A, 0x1001) and (not args.port or p.device == args.port)]
+             if p.vid is not None and
+             (p.device == args.port if args.port else (p.vid, p.pid) == NATIVE_USB)]
     if len(ports) != 1:
         messagebox.showerror("Sarathi", "Connect one ESP32-S3 USB Serial/JTAG device or specify its COM port.")
         return
-    link = serial.Serial(baudrate=115200, timeout=0)
+    link = serial.Serial(baudrate=args.baud, timeout=0)
     link.port, link.rts, link.dtr = ports[0], False, True
     try:
         with link:

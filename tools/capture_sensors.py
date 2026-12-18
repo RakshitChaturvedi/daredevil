@@ -1,4 +1,4 @@
-"""Record AEGIS_Bench USB output without flashing or sending actuator commands.
+"""Record Sarathi schema 2 or AEGIS_Bench output without flashing or sending actuator commands.
 
 Disconnect the motor battery first. Requires pyserial 3.5.
 Run without arguments to list USB ports. Use the ESP32-S3 Serial/JTAG port:
@@ -7,7 +7,7 @@ Run without arguments to list USB ports. Use the ESP32-S3 Serial/JTAG port:
     python tools/capture_sensors.py COM11 --mode init --seconds 20
     python tools/capture_sensors.py COM11 --label flat-floor
 
-Use init once after boot. The default mode just listens to an existing stream.
+Only use status/init with AEGIS_Bench. Sarathi streams automatically.
 """
 
 import argparse
@@ -23,15 +23,45 @@ from serial.tools import list_ports
 
 
 COMMANDS = {"listen": b"", "status": b"?\n", "init": b"i\n"}
+NATIVE_USB = (0x303A, 0x1001)
+
+
+def in_range(mm):
+    return mm is not None and 0 < mm <= 4000
+
+
+def sensor_record(line):
+    """Read only the two raw records emitted by engine/src/main.cpp."""
+    try:
+        data = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != 2:
+        return None
+    raw = data.get("raw_mm")
+    if data.get("kind") == "vl53l0x":
+        if data.get("timeout") is True:
+            return "down", None
+        if data.get("timeout") is False and type(raw) is int:
+            return "down", raw
+    if (data.get("kind") == "vl53l5cx" and data.get("shape") == [4, 4]
+            and data.get("order") == "serial_row_major"
+            and isinstance(raw, list) and len(raw) == 16):
+        # The engine has already replaced rejected target statuses with null.
+        return "front", [v if type(v) is int else None for v in raw]
+    return None
 
 
 class BenchDecoder:
-    """Decode a complete 4 x 4 frame or a single lower range from AEGIS_Bench."""
+    """Decode a complete 4 x 4 frame or a single lower range from either firmware."""
 
     def __init__(self):
         self.rows = None
 
     def feed(self, line):
+        if line.startswith("{"):
+            self.rows = None
+            return sensor_record(line)
         if line == "L5CX mm":
             self.rows = []
             return None
@@ -70,30 +100,32 @@ def summary(lines):
             down.append(value)
 
     def stats(values):
-        positive = [x for x in values if x is not None and x > 0]
+        positive = [x for x in values if in_range(x)]
         return dict(positive=len(positive), missing=values.count(None), zero=values.count(0),
+                    out_of_range=sum(x not in (None, 0) and not in_range(x) for x in values),
                     min_mm=min(positive, default=None), max_mm=max(positive, default=None),
                     median_mm=median(positive) if positive else None)
 
     return {
-        "front": dict(frames=len(grids), blank_frames=sum(not any(g) for g in grids),
+        "front": dict(frames=len(grids),
+                      blank_frames=sum(not any(map(in_range, g)) for g in grids),
                       **stats([x for g in grids for x in g])),
         "down": dict(timeouts=timeouts, **stats(down)),
     }
 
 
-def capture(port, mode, seconds, label):
+def capture(port, mode, seconds, label, baud=115200):
     logs = Path(__file__).resolve().parent / "logs"
     logs.mkdir(exist_ok=True)
     session = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     path = logs / f"sensors-{session}.jsonl"
-    link = serial.Serial(baudrate=115200, timeout=0.25, write_timeout=1)
+    link = serial.Serial(baudrate=baud, timeout=0.25, write_timeout=1)
     link.port = port
     link.rts = False
     link.dtr = True
     with link, path.open("x", encoding="utf-8") as out:
         print(f"Recording to {path}", flush=True)
-        meta = dict(session=session, port=port, label=label, mode=mode,
+        meta = dict(session=session, port=port, baud=baud, label=label, mode=mode,
                     front="VL53L5CX 4x4 IO8/9", down="VL53L0X IO1/2")
         print(json.dumps(meta), file=out, flush=True)
         time.sleep(0.4)
@@ -126,6 +158,7 @@ def capture(port, mode, seconds, label):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?")
+    parser.add_argument("--baud", type=int, choices=(115200, 460800), default=115200)
     parser.add_argument("--mode", choices=COMMANDS, default="listen")
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--label", default="bench")
@@ -137,12 +170,15 @@ def main():
         if not ports:
             print("No USB serial ports detected.")
         return
-    if not any(p.device == args.port and (p.vid, p.pid) == (0x303A, 0x1001) for p in ports):
-        parser.error("Select the Espressif native USB Serial/JTAG port.")
+    port = next((p for p in ports if p.device == args.port), None)
+    if port is None:
+        parser.error("Select a listed USB serial port.")
+    if args.mode != "listen" and ((port.vid, port.pid) != NATIVE_USB or args.baud != 115200):
+        parser.error("Commands require AEGIS_Bench on native USB Serial/JTAG at 115200.")
     if args.seconds <= 0:
         parser.error("Duration must be positive.")
     try:
-        capture(args.port, args.mode, args.seconds, args.label)
+        capture(args.port, args.mode, args.seconds, args.label, args.baud)
     except serial.SerialException as exc:
         parser.exit(1, f"USB error on {args.port}: {exc}\n")
 
