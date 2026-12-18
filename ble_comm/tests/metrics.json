@@ -1,16 +1,16 @@
 {
   "rejected_single_bit_errors": 240,
   "3000_local_roundtrip_us": {
-    "median": 141.0,
-    "p95": 188.4,
-    "p99": 240.9,
-    "max": 550.6
+    "median": 111.7,
+    "p95": 230.2,
+    "p99": 385.8,
+    "max": 2261.8
   },
   "cpp_fusion_encode_us": {
-    "median": 2.8,
-    "p95": 4.5,
-    "p99": 7.0,
-    "max": 61.9
+    "median": 2.1,
+    "p95": 6.1,
+    "p99": 10.1,
+    "max": 30.0
   },
   "boundary_cases": 3780,
   "fault_cases": 11,

@@ -25,6 +25,9 @@ struct System {
    if(!in.pose||!p.valid())return reject(UNKNOWN,"uncalibrated");
    if(f.seq<0||f.timeout||f.mm<1||f.mm>2000||now<f.tick||now-f.tick>160)return reject(FAULT,"floor_fault");
    int delta=f.mm-p.baseline;
+   // Same hard stop as a rise. A drop always takes precedence.
+   if(d.beamBlocked && d.terrain<=0 && delta<=-p.change)
+     return reject(OBSTACLE,"vertical_face");
    if(std::abs(delta)>=p.change||d.terrain)
      return reject((std::abs(delta)>=p.change?delta:d.terrain)>0?DROP:RISE,"ground");
    if(bad||strcmp(d.gq,"usable")||strcmp(d.fq,"usable")||!strcmp(d.state,"degraded")||!strcmp(a.reason,"freshness"))

@@ -10,7 +10,8 @@ if not node:
  if n.exists():node=str(n)
 def run(*cmd):
  print('Running',' '.join(cmd),flush=True)
- subprocess.run(cmd,check=True)
+ rc=subprocess.run(cmd).returncode
+ if rc:sys.exit(rc)
 run(sys.executable,'ble_comm/tests/offline.py')
 if not node:raise RuntimeError('Node required for the voice tests')
 run(node,'--test','voice_agent/test_handsfree.cjs','voice_agent/test_connected.cjs')

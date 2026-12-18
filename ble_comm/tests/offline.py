@@ -9,7 +9,7 @@ if os.name=='nt':
  b=Path(os.environ.get('WEBOTS_EXE',r'C:\Program Files\Webots\msys64\ucrt64\bin\webots.exe')).parent
  os.environ['PATH']=os.pathsep.join([str(b/'cpp'),str(b),os.environ['PATH']])
 exe=root/('offline.exe' if os.name=='nt' else 'offline')
-subprocess.run(['g++','-std=c++17','-O2','host.cpp','-o',str(exe)],check=True)
+subprocess.run(['g++','-std=c++17','-O2',*(['-static'] if os.name=='nt' else []),'host.cpp','-o',str(exe)],check=True)
 rng=random.Random(711)
 results={}
 def pct(arr):

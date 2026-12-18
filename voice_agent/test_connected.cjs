@@ -94,10 +94,20 @@ test("C++ fixture > actual phone handler > heartbeat and voice stop > C++ gate",
  const embedded=fs.readFileSync(htmlPath,'utf8').split('<!-- Sarathi BLE -->')[1].split('<script>')[1].split('</script>')[0];
  const tests=path.resolve(__dirname,'../ble_comm/tests');
  const p=child.spawn(path.join(tests,process.platform==='win32'?'offline.exe':'offline'));
+ let diagnostic="",spawnError;
+ p.stderr.on("data",chunk=>{diagnostic=(diagnostic+chunk).slice(-2048);});
+ p.on("error",err=>{spawnError=err;});
+ p.stdin.on("error",err=>{diagnostic+=err.message;});
+ const closed=new Promise(resolve=>p.once("close",resolve));
  const iter=readline.createInterface({input:p.stdout})[Symbol.asyncIterator]();
  async function ask(line){
    p.stdin.write(line+'\n');
-   return (await iter.next()).value.split(' ');
+   const result=await iter.next();
+   if(result.done){
+     const code=await closed;
+     throw new Error("offline fixture ended before reply, exit 0x"+(code>>>0).toString(16)+" "+(spawnError?.message||diagnostic)+" Run test_connected.ps1 to rebuild.");
+   }
+   return result.value.trim().split(/ +/);
  }
  try{
   app.run("window=globalThis;performance={now:()=>Date.now()};let sent=[],alerts=[],receive; speakWithBrowserAsync=(text)=>alerts.push(text)");
