@@ -10,7 +10,10 @@ const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
 const mode=new URLSearchParams(location.search).get("mode");
 const voiceMode=location.protocol==="https:"||mode==="voice";
 const fixtureMode=!voiceMode&&mode==="motor-stand";
-const corridorMode=fixtureMode||voiceMode||mode==="corridor";
+const corridorMode=fixtureMode||voiceMode||mode==="corridor"||mode==="path";
+const pathMode=!fixtureMode&&mode==="path";
+const pathTracker=new PathTracker();
+let orientationAt=-Infinity,lastPathPhase="";
 let backend="",local=false,access="",offset=0,scan="",run=0;
 let usb=null,decoder,media=null,latestFloor=null,frontAt=0,baseline=null,samples=null;
 let hasStream=false,lastImage=0,lastFrame=0,analyzing=false,reference=false,photo=null;
@@ -36,6 +39,8 @@ const corridorPhrases={
   too_close:"Obstacle very close.",
   unlocated_hazard:"Possible obstacle. Its position is unknown.",
   heading_correction:"Correcting the corridor heading.",
+  path_recovery:"Returning toward the original path.",
+  passing_obstacle:"Return direction blocked. Opening ahead alongside the obstacle.",
   opening_ahead:"Opening detected ahead.",
   depth_unknown:"Depth data is incomplete."
 };
@@ -211,8 +216,24 @@ function announceStop(text,cause){
     say("scanCue",text);
   }
 }
+function pathHold(message){
+  pendingTurn=turnTarget=null;
+  showTurn(null);
+  hold(message);
+  if(lastPathPhase!=="hold"&&speak("Stop. "+message))lastPathPhase="hold";
+}
 function showCorridor(result,evidence,sent){
   const context=result.corridor_context;
+  if(pathMode){
+    const path=result.path;
+    say("pathStatus",path?`${path.phase} | estimated offset ${path.cross_track_m.toFixed(2)} m | uncertainty estimate ${path.uncertainty_m.toFixed(2)} m`:`Hold: ${result.reason.replaceAll("_"," ")}`);
+    if(!result.corridor){
+      if(lastPathPhase!=="hold"&&speak("Stop. Waiting for a clear path and reliable tracking."))lastPathPhase="hold";
+    }else if(!result.corridor.turn_deg&&path?.phase!==lastPathPhase){
+      const phrase=path?.phase==="following"?"Original path estimated aligned. Opening ahead.":path?.phase==="passing_obstacle"?"Return blocked. Check the opening ahead alongside the obstacle.":"Check the opening ahead.";
+      if(speak(phrase))lastPathPhase=path?.phase;
+    }
+  }
   const cause=context?.cause;
   const explanation=corridorPhrases[cause]||result.reason.replaceAll("_"," ")+".";
   const range=Number.isFinite(context?.front_mm)?" Nearest reading ahead: "+Math.round(context.front_mm/10)+" cm.":"";
@@ -268,6 +289,7 @@ function onOrientation(event){
   }
   if(pose&&Math.abs(headingDelta(next.yaw,pose.yaw))>=3)movedAt=performance.now();
   pose=next;
+  orientationAt=performance.now();
   if(mountPitch===null)mountPitch=pose.pitch;
   if(Math.abs(pose.pitch-mountPitch)>8){
     permissionEpoch++;
@@ -522,9 +544,17 @@ function lineReceived(line){
     yaw_deg:pose?.yaw??0,aligned:$("aligned").checked&&level,baseline_mm:baseline,
     mode:corridorMode?"corridor":"bench",orientation_available:!!pose};
   const sent=performance.now();
+  const stepCount=pathTracker.steps;
+  if(pathMode){
+    sample.path_tracking=true;
+    sample.path_pose=pathTracker.snapshot(sent,now());
+  }
   usbBusy=true;
   post("guide",sample).then(result=>{
     if(revision!==permissionEpoch)return;
+    if(pathMode&&(!pathTracker.snapshot(performance.now(),now()).valid||pathTracker.steps!==stepCount)){
+      return pathHold("Position changed. Waiting for fresh path guidance.");
+    }
     if(pose&&Math.abs(headingDelta(pose.yaw,sample.yaw_deg))>4){
       showTurn(null);
       return hold("Checking the new direction.");
@@ -548,7 +578,7 @@ function lineReceived(line){
     showTurn(result.action==="POINT"?result.turn_deg:null,result.expires_ms,evidence);
     say("action",result.action==="POINT"?(result.turn_deg>0?"Right opening":"Left opening"):"Forward opening");
     say("reason","Observation only. Recheck from a stationary position.");
-  }).catch(()=>{if(revision===permissionEpoch)hold("Connection lost.");}).finally(()=>{usbBusy=false;});
+  }).catch(()=>{if(revision===permissionEpoch){if(pathMode)pathHold("Connection lost.");else hold("Connection lost.");}}).finally(()=>{usbBusy=false;});
 }
 async function connectUSB(device){
   const epoch=run, port=new BenchUSB(line=>{if(epoch===run)lineReceived(line);},()=>{
@@ -570,6 +600,7 @@ function stop(){
   run++;pause(true);
   voiceControl?.stop();
   navigating=false;
+  pathTracker.reset();
   const port=usb;usb=null;port?.close();
   if(media)media.getTracks().forEach(t=>t.stop());
   video.srcObject=null;media=null;
@@ -688,6 +719,25 @@ $("consent").onchange=()=>{
 };
 $("stop").onclick=stop;
 window.addEventListener("deviceorientation",onOrientation);
+window.addEventListener("devicemotion",event=>{
+  if(!pathMode||!pathTracker.active)return;
+  const time=performance.now();
+  pathTracker.ingest(event.accelerationIncludingGravity,time-orientationAt<=500&&pose&&Math.abs(pose.pitch-mountPitch)<=8?pose.yaw:NaN,time);
+});
+if(pathMode){
+  $("pathControls").hidden=false;
+  $("pathStart").onclick=async()=>{
+    try{
+      if(typeof window.DeviceMotionEvent?.requestPermission==="function"&&await window.DeviceMotionEvent.requestPermission()!=="granted"){say("pathStatus","Motion permission is required.");return;}
+    }catch{say("pathStatus","Motion permission unavailable.");return;}
+    const time=performance.now();
+    if(!pose||time-orientationAt>500||!pathTracker.start(pose.yaw,Number($("stride").value),time)){say("pathStatus","Fresh orientation and measured step length required.");return;}
+    permissionEpoch++;pendingTurn=turnTarget=completedTurn=null;
+    lastPathPhase="";navigating=true;scan=scanId();
+    voice="speechSynthesis" in window;
+    say("pathStatus","Reference path saved. Waiting for fresh measurements.");
+  };
+}
 $("voice").disabled=!("speechSynthesis" in window);
 $("voice").onclick=()=>{
   voice=!voice;
@@ -706,7 +756,10 @@ navigator.usb?.addEventListener("connect",()=>{
 });
 setInterval(()=>{
   const t=now();
-  if(until&&t>=until)hold("Waiting for fresh readings.");
+  if(pathMode&&pathTracker.active&&!pathTracker.snapshot(performance.now(),t).valid){
+    pathTracker.valid=false;pathHold("Path tracking lost. Restart after establishing a reference.");
+  }
+  if(until&&t>=until){if(pathMode)pathHold("Waiting for fresh readings.");else hold("Waiting for fresh readings.");}
   if(scanUntil&&performance.now()>=scanUntil)showTurn(null);
   if(analyzing&&photo&&t-photo.at_ms>=1200){permissionEpoch++;photo=null;mask();hold("Camera frame expired.");say("detection","Waiting for fresh image.");}
   if(frontAt&&t-frontAt>=2000){grid();say("usbState","Grid stale");hold("No fresh front grid.");}
@@ -744,6 +797,7 @@ if(voiceMode){
   },command=>{
     if(command.kind==="stop"){
       navigating=false;
+      pathTracker.reset();
       pendingTurn=turnTarget=null;
       permissionEpoch++;
       hold("Voice navigation paused.");
@@ -754,6 +808,7 @@ if(voiceMode){
       speak(lastVoiceReport);
       return;
     }
+    if(pathMode&&!pathTracker.active){speak("Face the intended direction and tap Start straight path test.");return;}
     navigating=true;
     completedTurn=null;
     lastCorridorHazard="";

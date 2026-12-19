@@ -44,7 +44,7 @@ body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:
   overflow:hidden;opacity:0;pointer-events:none;padding:0;border:0}
 @media(max-width:740px){main{grid-template-columns:1fr;gap:12px}section{padding:14px}button{font-size:14px}header strong{font-size:20px}header{padding:12px 0}}
 </style>
-<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>
+<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/path_tracker.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>
 </head>
 <body>
 <header><strong><b>➤</b>Sarathi</strong><small id="backend">Camera bench</small></header>
@@ -61,6 +61,11 @@ body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:
 <div class="controls manual"><button id="voice">Enable voice</button></div>
 <p id="scanCue" aria-live="polite">Voice cues are for turning the cane in place.</p>
 <p id="orientation">Waiting for phone orientation.</p>
+<div id="pathControls" hidden>
+<label>Measured step length (metres) <input id="stride" type="number" min="0.25" max="1.2" step="0.01" value="0.65"></label>
+<button id="pathStart" type="button">Start straight path test</button>
+<p id="pathStatus">Face the intended direction. Displacement is experimental and may drift.</p>
+</div>
 <div id="voiceNavigation" hidden>
 <p id="listening" role="status">Microphone off.</p>
 <p id="destination">Say “Sarathi, navigate to the peach wall,” “Sarathi, status,” or “Sarathi, stop.”</p>

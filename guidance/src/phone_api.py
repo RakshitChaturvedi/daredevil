@@ -12,7 +12,7 @@ import service
 from engine import heading, hold
 
 ASSETS = {"/": "phone.html", "/usb.js": "usb.js", "/orientation.js": "orientation.js",
-          "/voice_commands.js": "voice_commands.js", "/phone.js": "phone.js"}
+          "/voice_commands.js": "voice_commands.js", "/path_tracker.js": "path_tracker.js", "/phone.js": "phone.js"}
 LIMIT = 450_000
 HEADERS = {
     "cache-control": "no-store",
@@ -72,6 +72,8 @@ def dispatch(method, path, headers, data, backend, token_hash):
                       arrival_only=body.get("timing") != "device",
                       corridor=body.get("mode") == "corridor",
                       orientation_available=body.get("orientation_available") is True,
+                      path_tracking=body.get("path_tracking") is True,
+                      path_pose=body.get("path_pose"),
                       manual_scan=True,
                       baseline_mm=body.get("baseline_mm"), floor=body.get("floor"),
                       front={**front, "raw_mm": front["raw_mm"][::-1]})

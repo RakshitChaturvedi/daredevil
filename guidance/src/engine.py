@@ -1,6 +1,7 @@
 """Indoor demo. A bearing points the simulated cane. Nothing here drives hardware."""
 
 from vision import number
+from path_recovery import route_target
 
 # Synthetic calibration, in degrees, millimetres and milliseconds.
 COLUMN = 15
@@ -159,6 +160,11 @@ def observe_corridor(sample, camera, history, now):
             cue["corridor_context"] = {"cause": problem}
         return cue, []
 
+    tracking = sample.get("path_tracking") is True
+    route, tracking_problem = route_target(sample, now, delta) if tracking else (None, None)
+    if tracking and (tracking_problem or problem == "arrival_only"):
+        return hold(tracking_problem or "arrival_only"), []
+
     grid = sample["front"]["raw_mm"]
     columns = [min(grid[i::4]) if all(map(mm, grid[i::4])) else None for i in range(4)]
     blocked = camera["blocked"]
@@ -183,11 +189,31 @@ def observe_corridor(sample, camera, history, now):
     cause = corridor_obstacle(camera) if any(blocked[1:3]) else "range_ahead"
     cue["corridor_context"] = {"cause": cause if ahead_has_obstacle else "depth_unknown",
                                "front_mm": nearest}
-    if not choices or (1 not in choices and not ahead_has_obstacle):
+    if route:
+        cue["path"] = {**route, "phase": "detour" if ahead_has_obstacle else "rejoining"}
+        if route["on_path"] and route["aligned"] and not ahead_has_obstacle:
+            cue["path"]["phase"] = "following"
+    if not choices or (1 not in choices and not ahead_has_obstacle and not route):
         return cue, []
 
     bearings = [(yaw + (i-1)*COLUMN) % 360 for i in range(3)]
-    if 1 in choices and abs(delta(heading_goal, yaw)) <= 10:
+    if route:
+        heading_goal = route["target_bearing"]
+        desired = delta(heading_goal, yaw)
+        index = (1 if 1 in choices and abs(desired) <= 10 else
+                 min(choices, key=lambda i: (abs(delta(bearings[i], heading_goal)), abs(i-1), -lanes[i])))
+        if not ahead_has_obstacle and abs(desired) > 10 and (index == 1 or abs(delta(bearings[index], heading_goal)) >= abs(desired)):
+            # Continue beside an obstruction only with a clear current center
+            # lane and a heading close to the original forward direction.
+            if 1 in choices and abs(delta(route["reference_yaw"], yaw)) <= 10:
+                index = 1
+                heading_goal = yaw
+                cue["path"]["phase"] = "passing_obstacle"
+            else:
+                cue["reason"] = "return_path_blocked"
+                cue["path"]["phase"] = "blocked"
+                return cue, []
+    elif 1 in choices and abs(delta(heading_goal, yaw)) <= 10:
         index = 1
     else:
         index = min(choices, key=lambda i: (abs(delta(bearings[i], heading_goal)), abs(i-1), -lanes[i]))
@@ -224,7 +250,10 @@ def observe_corridor(sample, camera, history, now):
         # are different measurements.
         cue["corridor"]["motor_preview"] = "FWD" if turn < 0 else "REV"
     if not ahead_has_obstacle:
-        cue["corridor_context"]["cause"] = "heading_correction" if turn else "opening_ahead"
+        if route and cue["path"]["phase"] in ("rejoining", "passing_obstacle"):
+            cue["corridor_context"]["cause"] = ("path_recovery" if cue["path"]["phase"] == "rejoining" else "passing_obstacle")
+        else:
+            cue["corridor_context"]["cause"] = "heading_correction" if turn else "opening_ahead"
     return cue, [presented]
 
 

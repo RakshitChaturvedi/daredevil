@@ -86,6 +86,28 @@ class Phone(unittest.TestCase):
         self.t+=1000
         self.assertEqual(self.read()["reason"],"stale_vision")
 
+    def test_path_recovery_http_preserves_pose_and_rejects_arrival_only(self):
+        self.photo(reference=True)
+        for _ in range(2):
+            self.t += 300
+            self.photo()
+            packet, _ = inputs(0, self.t, [2200]*4)
+            packet.update(scan=SCAN, timing="device", mode="corridor",
+                          orientation_available=True, path_tracking=True,
+                          path_pose=dict(valid=True, at_ms=self.t, x_m=1.2, y_m=2,
+                                         reference_yaw=0, uncertainty_m=.1))
+            result = self.post("guide", **packet)
+        self.assertEqual(result["path"]["phase"], "rejoining")
+        self.assertEqual(result["corridor"]["turn_deg"], -15)
+        self.t += 300
+        self.photo()
+        packet, _ = inputs(0, self.t, [2200]*4)
+        packet.update(scan=SCAN, timing="arrival", mode="corridor",
+                      orientation_available=True, path_tracking=True,
+                      path_pose=dict(valid=True, at_ms=self.t, x_m=1.2, y_m=2,
+                                     reference_yaw=0, uncertainty_m=.1))
+        self.assertEqual(self.post("guide", **packet)["reason"], "arrival_only")
+
     def test_duplicate_image_and_reference_isolation(self):
         self.photo(reference=True)
         self.assertFalse(self.photo()["stored"])

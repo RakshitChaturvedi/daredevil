@@ -70,6 +70,20 @@ The motor preview shows the polarity that corresponds to a fresh, observed turn.
 
 Open the main Sarathi link in Android Chrome. A link with its access fragment starts the app automatically. Tap **Allow access** only if Chrome needs USB, audio or microphone permission. Speech recognition may use Chrome's online speech service. After connecting, say **Sarathi, navigate**, **Sarathi, status**, or **Sarathi, stop**. A destination phrase such as **Sarathi, navigate to the peach wall** records the requested landmark in the current page. The engine reports local obstacles and openings. It cannot locate the landmark or confirm arrival, and voice commands never arm the motor.
 
+## Experimental straight-path recovery
+
+On a test deployment of this branch, add `?mode=path` before the access fragment of the HTTPS phone link. This mode uses the same ESP32 USB sensor and cloud camera observation pipeline as the corridor view. Keep the motor battery disconnected, use a sighted operator on a clear, level corridor and verify floor calibration and camera/grid alignment first. This is a supervised experiment with estimated displacement.
+
+1. Measure the operator’s normal step length over a marked distance and enter it in metres. Mount the phone rigidly pointing in the same direction as the cane.
+2. Face along a marked original line and tap **Start straight path test**. The initial heading and position define the reference for the entire run. Allow motion and orientation access if requested.
+3. Introduce a stable obstacle under the observer’s control. Observe the side inspection cue, move around the obstacle and watch the estimated signed lateral offset. Inspect each proposed direction before moving. If the return side is blocked but the forward lane is observed open and aligned, the engine reports **passing_obstacle**. If no suitable lane is available it holds.
+4. Observe **rejoining** and the corrective turns toward the marked line. **following** requires the estimated lateral-error bound and heading to be within the test tolerances. Compare the displayed offset to actual floor markings throughout.
+5. If a tracking gap, excessive estimated uncertainty, an unsafe floor or unavailable camera causes HOLD, stop and inspect the environment. A lost tracking session requires a new deliberately established reference. Stop ends the session. Never restart solely to hide a tracking error during a detour.
+
+The browser version estimates travel from acceleration peaks, an entered step length and phone orientation. It has no visual-inertial odometry provider, and cane swinging, sliding, missed steps and compass drift can invalidate its estimate even when the reported uncertainty is low. The heuristic uncertainty increases per detected step and exceeds the test limit after a short run. The algorithm follows a straight local reference segment and does not consume the GPS route polyline. The local image comparison bench is designed for stationary observations, so real moving-camera testing requires a separately authorized deployment using AWS Rekognition. Existing cloud deployments need updated code from this branch before the new mode works.
+
+Run the deterministic recovery checks locally with `python -m pytest guidance/test_path_recovery.py -q` and `node --test guidance/test_path_tracker.cjs`.
+
 ## Powered stand integration
 
 Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.
