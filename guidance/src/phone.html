@@ -42,6 +42,7 @@ body.voice-app #listening{color:#a1edda;font-size:15px}
 body.voice-app #destination{margin-top:6px}
 body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:1px;
   overflow:hidden;opacity:0;pointer-events:none;padding:0;border:0}
+body.voice-app.camera-test #cameraPanel{position:static;width:auto;height:auto;opacity:1;pointer-events:auto;padding:14px;overflow:visible}
 @media(max-width:740px){main{grid-template-columns:1fr;gap:12px}section{padding:14px}button{font-size:14px}header strong{font-size:20px}header{padding:12px 0}}
 </style>
 <script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/path_tracker.js" defer></script><script src="/gps_navigation.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>
@@ -87,7 +88,7 @@ body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:
 <p id="fixtureStatus" role="status">Motor idle.</p>
 </div>
 </section>
-<section class="diagnostics">
+<section class="diagnostics" id="cameraPanel">
 <div class="row"><h2>Rear camera</h2><small id="visionState">Off</small></div>
 <div class="preview">
 <video playsinline muted id="video"></video><canvas width="512" height="384" id="frame"></canvas>

@@ -96,6 +96,16 @@ Use `?mode=gps` on an HTTPS deployment built from this branch. The new `/api/rou
 
 The experimental step estimate is not ground truth and can drift. GPS cannot establish sidewalk-level or sub-metre lateral position. GPS guidance currently requests only observed openings and turn inspections. Real walking, recognition quality, absolute-heading accuracy and route service availability need supervised testing. Local automated validation uses scripted GPS fixes, provider responses and camera label fixtures. The stationary comparison bench cannot support moving-camera recognition; use the updated cloud deployment for a supervised outdoor test.
 
+## Phone-only GPS and camera test server
+
+This isolated Windows test mode uses phone GPS, absolute orientation, step estimates and the rear camera. It sends frames to a local YOLO11n detector and requests pedestrian directions from HeiGIT. It does not require the ESP32. Camera boxes provide angular obstruction evidence only; there is no floor or metric range measurement. Use a sighted operator in a controlled pedestrian area. Motor commands are unavailable on this server.
+
+1. Install the local dependencies `ultralytics`, `Pillow`, and `requests` if needed. Download the official `yolo11n.pt` model to `.phone-test/yolo11n.pt` and configure `ORS_API_KEY` privately in the server environment (or provide `--ors-env-file` with the existing local configuration path).
+2. Run `python guidance/phone_camera_server.py --port 8791 --weights .phone-test/yolo11n.pt --public-host <private-tailscale-host>:8443` from the repository. Serve `127.0.0.1:8791` on its private Tailscale HTTPS port with `tailscale serve --bg --https=8443 http://127.0.0.1:8791`.
+3. In Android Chrome open the private HTTPS URL with `?mode=gps-camera`. Tap Start camera test, allow rear camera and precise location, and hold the phone steadily in the intended walking direction. Check the live detection boxes.
+4. Search for a nearby place and select the correct result. The engine displays route distance, current instruction and recovery phase. For local detours, enter a measured step length and have a sighted observer check each move. Observe the change from detour or passing obstacle to rejoining and following. Deliberately move well away from the walking route under supervision to test GPS rerouting.
+5. Stop the route before ending the experiment. To remove the private test proxy later, run `tailscale serve --https=8443 off`.
+
 ## Powered stand integration
 
 Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.

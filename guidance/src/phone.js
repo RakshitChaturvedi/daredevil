@@ -8,8 +8,9 @@ const ctx=raw.getContext("2d");
 const scanId=()=>crypto.randomUUID().replaceAll("-","");
 const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
 const mode=new URLSearchParams(location.search).get("mode");
-const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps";
-const gpsMode=mode==="gps";
+const cameraOnly=mode==="gps-camera";
+const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||cameraOnly;
+const gpsMode=mode==="gps"||cameraOnly;
 const gpsNavigator=new GpsNavigator();
 let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
 const fixtureMode=!voiceMode&&mode==="motor-stand";
@@ -169,7 +170,7 @@ function showTurn(turn,expires=0,evidence=null,cause=""){
     say("scanCue","Waiting for a side to inspect.");
     return;
   }
-  if(!mayCueAfterTurn(completedTurn,turn,evidence)){
+  if(!(cameraOnly?(!completedTurn||evidence?.cameraAt>completedTurn.finishedAt):mayCueAfterTurn(completedTurn,turn,evidence))){
     pendingTurn=null;
     scanUntil=0;
     say("scanCue","Hold. Waiting for a changed view.");
@@ -315,8 +316,8 @@ function showCorridor(result,evidence,sent){
     say("motorPreview","Steering decision: "+preview+" · "+(turn<0?"left":"right")+".");
     if(fixtureMode)applyFixtureDecision(candidate,preview,sent);
   }else say("motorPreview","Motor preview: idle.");
-  say("action",turn?(turn<0?"Inspect left":"Inspect right"):"Opening detected ahead");
-  say("reason",explanation+range+" Observation only.");
+  say("action",turn?(turn<0?"Inspect left":"Inspect right"):cameraOnly?"Inspect camera view ahead":"Opening detected ahead");
+  say("reason",explanation+range+(cameraOnly?" Camera-only inspection. Check actual clearance.":" Observation only."));
 }
 function onOrientation(event){
   if(gpsMode&&event.absolute!==true)return;
@@ -397,7 +398,7 @@ async function unlock(token=$("token").value.trim()){
     backend=info.backend;local=backend==="Local comparison";
     $("gate").hidden=true;
     say("backend",backend);
-    say("privacy",local?"Send snapshots to the laptop for this stationary test.":"Send camera frames to AWS Rekognition for billable analysis.");
+    say("privacy",cameraOnly?"Camera frames are analyzed locally on the laptop.":local?"Send snapshots to the laptop for this stationary test.":"Send camera frames to AWS Rekognition for billable analysis.");
     say("hint",local?"Set the empty view with the box removed. Start analysis and introduce the box without moving the camera.":"Camera analysis runs automatically while the page is visible.");
     if(!navigator.usb)say("usbInfo","WebUSB unavailable. Open in Android Chrome on localhost or HTTPS.");
     controls();
@@ -490,6 +491,7 @@ async function analyze(learn=false){
     if(epoch!==photoEpoch)return;
     if(!v.stored||now()-stamp>=1200)throw Error(v.problem||"Frame expired. Retry with a stable connection.");
     showVision(v);
+    if(cameraOnly&&gpsMode&&navigating)await cameraGuide(v,epoch);
     if(learn)reference=v.problem==="reference_saved";
     if(v.problem==="scene_changed"||v.problem==="need_reference"){
       reference=false;pause();say("detection","Scene changed substantially. Set a new empty view.");
@@ -497,7 +499,8 @@ async function analyze(learn=false){
     say("visionState",analyzing?"Analyzing":"Preview");
   }catch(e){
     if(epoch!==photoEpoch)return;
-    pause();say("detection",e.message);
+    if(cameraOnly){photo=null;mask();pathHold("Camera analysis temporarily unavailable.");say("detection",e.message);}
+    else {pause();say("detection",e.message);}
   }
   controls();
   if(analyzing&&epoch===photoEpoch)setTimeout(()=>{if(epoch===photoEpoch)analyze();},Math.max(30,(local?300:625)-(now()-stamp)));
@@ -673,7 +676,7 @@ const usbFilter={vendorId:0x303a,productId:0x1001};
 async function connectCloud(fromTap){
   if(starting||document.hidden)return;
   const token=$("token").value.trim()||sessionStorage.getItem(phoneAccessKey)||"";
-  if(!token){$("gate").hidden=false;return;}
+  if(!token&&!cameraOnly){$("gate").hidden=false;return;}
   starting=true;
   $("unlock").disabled=true;
   try{
@@ -692,6 +695,7 @@ async function connectCloud(fromTap){
     sessionStorage.setItem(phoneAccessKey,token);
     $("token").value="";
     if(voiceMode)$("token").hidden=true;
+    if(!cameraOnly){
     if(!navigator.usb)throw Error("Open this page in Android Chrome to connect the ESP32.");
     const devices=await navigator.usb.getDevices();
     let device=devices.find(item=>item.vendorId===usbFilter.vendorId&&item.productId===usbFilter.productId);
@@ -717,6 +721,10 @@ async function connectCloud(fromTap){
         try{await port.initialize(()=>usb===port&&!hasStream&&!document.hidden);}
         catch(e){if(usb===port)say("usbInfo",e.message);}
       },1200);
+    }
+    }else{
+      $("consent").checked=true;voice="speechSynthesis" in window;
+      if(backend!=="Local YOLO11n camera test")throw Error("Open the dedicated phone-only test server.");
     }
     if(!media)await start();
     if(!media)throw Error("Tap Connect to retry and allow the rear camera.");
@@ -903,7 +911,12 @@ if(fixtureMode){
   };
   window.addEventListener("blur",()=>releaseFixture());
 }
-if(autoMode){
+if(cameraOnly){
+  $("gate").hidden=false;$("token").hidden=true;
+  $("unlock").onclick=()=>connectCloud(true);
+  document.body.classList.add("camera-test");
+  say("accessHelp","Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
+}else if(autoMode){
   if(sharedAccess||sessionStorage.getItem(phoneAccessKey)){
     $("gate").hidden=true;
     connectCloud(false);
@@ -1008,5 +1021,20 @@ if(gpsMode){
   $("gpsControls").hidden=false;
   $("gpsSearch").onclick=searchGps;$("gpsStop").onclick=()=>{stopGps();speak("Navigation stopped.");};
   $("gpsDestination").onkeydown=event=>{if(event.key==="Enter")searchGps();};
-  say("modeLabel","GPS ROUTE TEST");say("destination","Enter a destination or say Sarathi, navigate to a place.");
+  say("modeLabel",cameraOnly?"PHONE-ONLY GPS / CAMERA TEST":"GPS ROUTE TEST");say("destination","Enter a destination or say Sarathi, navigate to a place.");
+  if(cameraOnly){say("benchFooter","Camera-only experiment. No distance, floor or motor measurements. Use sighted supervision.");say("unlock","Start camera test");}
+}
+
+async function cameraGuide(v,epoch){
+  if(!pose||performance.now()-orientationAt>500||Math.abs(pose.pitch-mountPitch)>8)return pathHold("Waiting for fresh absolute phone orientation.");
+  const goal=gpsNavigator.goal(Date.now());
+  if(!goal)return pathHold("Waiting for a reliable GPS route.");
+  const revision=permissionEpoch,steps=pathTracker.steps,stamp=now();
+  const data={scan,at_ms:stamp,yaw_deg:pose.yaw,orientation_available:true,
+    gps_goal:{...goal,at_ms:Math.round(goal.at_ms+offset)}};
+  if(gpsNavigator.detour){data.path_tracking=true;data.path_pose=pathTracker.snapshot(performance.now(),stamp);}
+  const result=await post("camera-guide",data);
+  if(epoch!==photoEpoch||revision!==permissionEpoch||!navigating)return;
+  if(!pose||Math.abs(headingDelta(pose.yaw,data.yaw_deg))>4||steps!==pathTracker.steps)return pathHold("Position changed. Checking a new view.");
+  showCorridor(result,{cameraAt:v.at_ms,columns:[]},performance.now());
 }

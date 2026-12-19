@@ -99,3 +99,5 @@ logs/
 *.swo
 .DS_Store
 Thumbs.db
+
+.phone-test/
