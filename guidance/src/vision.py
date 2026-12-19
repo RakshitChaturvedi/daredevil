@@ -39,6 +39,8 @@ def summarize(response, at_ms, yaw_deg):
         if not isinstance(name, str) or not name or not isinstance(instances, list):
             return frame
         confident |= label["Confidence"] >= 70
+        if label["Confidence"] >= 70 and name.casefold() in {"crosswalk", "zebra crossing", "traffic light", "traffic signal", "pedestrian crossing"}:
+            frame["crossing"] = True
         if not instances and name.lower() in unlocated:
             frame["problem"] = "unlocated_hazard"
             return frame

@@ -1,7 +1,7 @@
 """Indoor demo. A bearing points the simulated cane. Nothing here drives hardware."""
 
 from vision import number
-from path_recovery import route_target
+from path_recovery import route_target, gps_target
 
 # Synthetic calibration, in degrees, millimetres and milliseconds.
 COLUMN = 15
@@ -160,8 +160,12 @@ def observe_corridor(sample, camera, history, now):
             cue["corridor_context"] = {"cause": problem}
         return cue, []
 
-    tracking = sample.get("path_tracking") is True
-    route, tracking_problem = route_target(sample, now, delta) if tracking else (None, None)
+    gps_tracking = sample.get("gps_tracking") is True
+    tracking = sample.get("path_tracking") is True or gps_tracking
+    if gps_tracking:
+        route, tracking_problem = gps_target(sample, camera, now, delta)
+    else:
+        route, tracking_problem = route_target(sample, now, delta) if tracking else (None, None)
     if tracking and (tracking_problem or problem == "arrival_only"):
         return hold(tracking_problem or "arrival_only"), []
 

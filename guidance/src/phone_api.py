@@ -10,15 +10,16 @@ import re
 
 import service
 from engine import heading, hold
+from gps_route import request_route, RouteUnavailable
 
 ASSETS = {"/": "phone.html", "/usb.js": "usb.js", "/orientation.js": "orientation.js",
-          "/voice_commands.js": "voice_commands.js", "/path_tracker.js": "path_tracker.js", "/phone.js": "phone.js"}
+          "/voice_commands.js": "voice_commands.js", "/path_tracker.js": "path_tracker.js", "/gps_navigation.js": "gps_navigation.js", "/phone.js": "phone.js"}
 LIMIT = 450_000
 HEADERS = {
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
-    "permissions-policy": "camera=(self), usb=(self), microphone=(self)",
+    "permissions-policy": "camera=(self), usb=(self), microphone=(self), geolocation=(self)",
     "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; "
                                "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
 }
@@ -33,7 +34,7 @@ def dispatch(method, path, headers, data, backend, token_hash):
     if method == "GET" and path in ASSETS:
         text = Path(__file__).with_name(ASSETS[path]).read_text(encoding="utf8")
         return response(200, text, "text/html" if path == "/" else "text/javascript")
-    if method != "POST" or path not in ("/api/status", "/api/vision", "/api/guide"):
+    if method != "POST" or path not in ("/api/status", "/api/vision", "/api/guide", "/api/route"):
         return response(404, {})
     if headers.get("x-sarathi") != "bench" or not headers.get("content-type","").startswith("application/json"):
         return response(403, {})
@@ -51,6 +52,13 @@ def dispatch(method, path, headers, data, backend, token_hash):
         return response(413, {})
     try:
         body = json.loads(data)
+        if path == "/api/route":
+            if not isinstance(body, dict):
+                return response(400, {})
+            try:
+                return response(200, request_route(body, service.routing_client))
+            except RouteUnavailable as exc:
+                return response(422, {"error": str(exc)})
         if not isinstance(body, dict) or not re.fullmatch("[a-f0-9]{32}", str(body.get("scan", ""))):
             return response(400, {})
         # Never accept synthetic replay requests or steering inputs from the phone.
@@ -74,6 +82,8 @@ def dispatch(method, path, headers, data, backend, token_hash):
                       orientation_available=body.get("orientation_available") is True,
                       path_tracking=body.get("path_tracking") is True,
                       path_pose=body.get("path_pose"),
+                      gps_tracking=body.get("gps_tracking") is True,
+                      gps_goal=body.get("gps_goal"),
                       manual_scan=True,
                       baseline_mm=body.get("baseline_mm"), floor=body.get("floor"),
                       front={**front, "raw_mm": front["raw_mm"][::-1]})
@@ -125,3 +135,7 @@ def vision_entry(event, context):
     if "requestContext" in event:
         return gateway(event, {"/api/vision"})
     return service.vision(event, context)
+
+
+def route_entry(event, context):
+    return gateway(event, {"/api/route"})

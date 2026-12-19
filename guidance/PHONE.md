@@ -84,6 +84,18 @@ The browser version estimates travel from acceleration peaks, an entered step le
 
 Run the deterministic recovery checks locally with `python -m pytest guidance/test_path_recovery.py -q` and `node --test guidance/test_path_tracker.cjs`.
 
+## GPS destination route experiment
+
+Use `?mode=gps` on an HTTPS deployment built from this branch. The new `/api/route` endpoint uses Amazon Location SearchText and CalculateRoutes in pedestrian mode. The updated template uses a dedicated routing function with those two permissions, so route requests do not occupy the fast sensor decision handler. Existing deployments require a code and template update before this URL mode can be used.
+
+- Mount the phone securely, disconnect motor power and use a sighted operator. Verify the two-sensor stream, floor baseline, rear camera and absolute phone orientation first. Allow precise GPS, camera, USB, microphone and motion access.
+- Enter a destination or say **Sarathi, navigate to [destination]**. Choose a matching place on screen or say **Sarathi, option one**. The app calculates a walking polyline, reports ETA and follows the current segment's heading. Read out upcoming instructions with **Sarathi, status** or inspect the screen.
+- Verify progress along a marked pedestrian corridor with a known bend. GPS fixes outside 25 m reported accuracy or older than 12 seconds withhold cues. Three consecutive substantial deviations request a new pedestrian route from the active fix. At least two accurate destination-near fixes are required before reporting arrival.
+- Introduce a controlled obstacle off the roadway. The current VL53L5CX grid, VL53L0X floor and camera must agree on a visible candidate. The app saves a local detour reference, estimates the lateral displacement from mounted-phone steps and freezes the committed GPS progress while recovering. Once local offset and heading are estimated aligned it rechecks the GPS path. Stop and re-establish a known reference if the motion estimate fails. A crossing instruction or recognized crossing feature produces HOLD, without a crossing clearance cue.
+- Say **Sarathi, stop** or tap **Stop route** to end navigation. No GPS route command arms the motor.
+
+The experimental step estimate is not ground truth and can drift. GPS cannot establish sidewalk-level or sub-metre lateral position. GPS guidance currently requests only observed openings and turn inspections. Real walking, recognition quality, absolute-heading accuracy and route service availability need supervised testing. Local automated validation uses scripted GPS fixes, provider responses and camera label fixtures. The stationary comparison bench cannot support moving-camera recognition; use the updated cloud deployment for a supervised outdoor test.
+
 ## Powered stand integration
 
 Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.

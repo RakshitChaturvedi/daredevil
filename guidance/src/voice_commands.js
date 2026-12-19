@@ -7,8 +7,10 @@ function parseCaneCommand(transcript){
   const request=match[1];
   if(["stop","stop navigation","pause"].includes(request))return {kind:"stop"};
   if(["status","what do you see","what is ahead"].includes(request))return {kind:"status"};
+  const choice=/^(?:choose |select )?option (one|two|three|[123])$/.exec(request);
+  if(choice)return {kind:"choose",choice:({one:1,two:2,three:3})[choice[1]]||Number(choice[1])};
   if(["navigate","start navigation","resume navigation"].includes(request))return {kind:"navigate"};
-  const target=/^(?:navigate|go|head) to (?:the )?([a-z][a-z0-9 -]{1,38})$/.exec(request);
+  const target=/^(?:navigate|go|head) to (?:the )?([\p{L}\p{N}][\p{L}\p{N} '-]{1,198})$/u.exec(request);
   return target?{kind:"navigate",target:target[1]}:null;
 }
 

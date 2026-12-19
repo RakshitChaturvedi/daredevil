@@ -8,7 +8,10 @@ const ctx=raw.getContext("2d");
 const scanId=()=>crypto.randomUUID().replaceAll("-","");
 const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
 const mode=new URLSearchParams(location.search).get("mode");
-const voiceMode=location.protocol==="https:"||mode==="voice";
+const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps";
+const gpsMode=mode==="gps";
+const gpsNavigator=new GpsNavigator();
+let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
 const fixtureMode=!voiceMode&&mode==="motor-stand";
 const corridorMode=fixtureMode||voiceMode||mode==="corridor"||mode==="path";
 const pathMode=!fixtureMode&&mode==="path";
@@ -40,6 +43,7 @@ const corridorPhrases={
   unlocated_hazard:"Possible obstacle. Its position is unknown.",
   heading_correction:"Correcting the corridor heading.",
   path_recovery:"Returning toward the original path.",
+  crossing_requires_confirmation:"Possible road crossing. Stop and assess traffic independently.",
   passing_obstacle:"Return direction blocked. Opening ahead alongside the obstacle.",
   opening_ahead:"Opening detected ahead.",
   depth_unknown:"Depth data is incomplete."
@@ -53,8 +57,11 @@ async function post(path,body={}){
   const headers={"Content-Type":"application/json","X-Sarathi":"bench"};
   if(access)headers.Authorization="Bearer "+access;
   const r=await fetch("/api/"+path,{method:"POST",headers,body:JSON.stringify(body),
-      signal:AbortSignal.timeout(4200),cache:"no-store"});
-  if(!r.ok)throw Error(r.status===401?"Check your bench access token.":"Bench unavailable ("+r.status+").");
+      signal:AbortSignal.timeout(path==="route"?16000:4200),cache:"no-store"});
+  if(!r.ok){
+    const detail=path==="route"?await r.json().catch(()=>({})):{};
+    throw Error(r.status===401?"Check your bench access token.":detail.error||"Bench unavailable ("+r.status+").");
+  }
   return r.json();
 }
 function hold(reason){
@@ -224,6 +231,38 @@ function pathHold(message){
 }
 function showCorridor(result,evidence,sent){
   const context=result.corridor_context;
+  if(gpsMode){
+    if(!navigating)return hold("Set a GPS walking route first.");
+    const path=result.path, candidate=result.corridor;
+    const goal=gpsNavigator.goal(Date.now());
+    if(!goal)return pathHold("GPS route or location unavailable.");
+    if(path?.phase==="detour"&&!gpsNavigator.detour){
+      if(!pathTracker.start(goal.reference_yaw,Number($("gpsStride").value),performance.now()))return pathHold("Enter a measured step length before avoiding the obstacle.");
+      gpsNavigator.detour=true;permissionEpoch++;
+      return pathHold("Obstacle detected. Saving the original route direction.");
+    }
+    if(gpsNavigator.detour&&path?.source==="local_detour"&&path.phase==="following"&&candidate?.turn_deg===0&&candidate.expires_ms>now()){
+      gpsNavigator.detour=false;pathTracker.reset();completedTurn=null;permissionEpoch++;
+      say("gpsInstruction","Estimated local path recovered. Rechecking GPS route.");
+      return pathHold("Original direction recovered. Checking the route again.");
+    }
+    if(!candidate||candidate.expires_ms<=now()){
+      if(result.reason==="corridor_confirming"){turnTarget=null;showTurn(null);return hold("Confirming fresh obstacle and route data.");}
+      return pathHold(result.reason==="crossing_requires_confirmation"?"Possible road crossing. Assess traffic independently.":result.reason.replaceAll("_"," "));
+    }
+    if(path){
+      const progress=Math.round(goal.remaining_m);
+      const local=path.source==="local_detour"?` | estimated offset ${path.cross_track_m.toFixed(2)} m`:"";
+      say("gpsInstruction",`${goal.instruction} | ${progress} m remaining | ${path.phase}${local}`);
+      if(!candidate.turn_deg&&!gpsNavigator.detour&&goal.step_index!==gpsSpokenStep&&goal.step_distance_m<=25&&!crossingText(goal.instruction)){
+        const next=`Route maneuver in ${Math.round(goal.step_distance_m)} metres. ${goal.instruction}. Check the surroundings.`;
+        if(speak(next))gpsSpokenStep=goal.step_index;
+      }else if(!candidate.turn_deg&&lastPathPhase!==path.phase){
+        const phrase=path.phase==="passing_obstacle"?"Return direction blocked. Check the opening alongside the obstacle.":path.phase==="following"?"Route direction observed. Check the opening ahead.":"Check the opening toward the route.";
+        if(speak(phrase))lastPathPhase=path.phase;
+      }
+    }
+  }
   if(pathMode){
     const path=result.path;
     say("pathStatus",path?`${path.phase} | estimated offset ${path.cross_track_m.toFixed(2)} m | uncertainty estimate ${path.uncertainty_m.toFixed(2)} m`:`Hold: ${result.reason.replaceAll("_"," ")}`);
@@ -280,6 +319,7 @@ function showCorridor(result,evidence,sent){
   say("reason",explanation+range+" Observation only.");
 }
 function onOrientation(event){
+  if(gpsMode&&event.absolute!==true)return;
   const next=cameraOrientation(event);
   if(!next){
     if(pose)permissionEpoch++;
@@ -545,14 +585,21 @@ function lineReceived(line){
     mode:corridorMode?"corridor":"bench",orientation_available:!!pose};
   const sent=performance.now();
   const stepCount=pathTracker.steps;
-  if(pathMode){
+  const trackingDetour=gpsMode&&gpsNavigator.detour;
+  if(gpsMode){
+    const goal=gpsNavigator.goal(Date.now());
+    sample.gps_tracking=true;
+    sample.gps_goal=goal?{...goal,at_ms:Math.round(goal.at_ms+offset)}:null;
+    sample.orientation_available=!!pose&&performance.now()-orientationAt<=500;
+  }
+  if(pathMode||trackingDetour){
     sample.path_tracking=true;
     sample.path_pose=pathTracker.snapshot(sent,now());
   }
   usbBusy=true;
   post("guide",sample).then(result=>{
     if(revision!==permissionEpoch)return;
-    if(pathMode&&(!pathTracker.snapshot(performance.now(),now()).valid||pathTracker.steps!==stepCount)){
+    if((pathMode||trackingDetour)&&(!pathTracker.snapshot(performance.now(),now()).valid||pathTracker.steps!==stepCount)){
       return pathHold("Position changed. Waiting for fresh path guidance.");
     }
     if(pose&&Math.abs(headingDelta(pose.yaw,sample.yaw_deg))>4){
@@ -578,7 +625,7 @@ function lineReceived(line){
     showTurn(result.action==="POINT"?result.turn_deg:null,result.expires_ms,evidence);
     say("action",result.action==="POINT"?(result.turn_deg>0?"Right opening":"Left opening"):"Forward opening");
     say("reason","Observation only. Recheck from a stationary position.");
-  }).catch(()=>{if(revision===permissionEpoch){if(pathMode)pathHold("Connection lost.");else hold("Connection lost.");}}).finally(()=>{usbBusy=false;});
+  }).catch(()=>{if(revision===permissionEpoch){if(pathMode||gpsMode)pathHold("Connection lost.");else hold("Connection lost.");}}).finally(()=>{usbBusy=false;});
 }
 async function connectUSB(device){
   const epoch=run, port=new BenchUSB(line=>{if(epoch===run)lineReceived(line);},()=>{
@@ -600,6 +647,7 @@ function stop(){
   run++;pause(true);
   voiceControl?.stop();
   navigating=false;
+  if(gpsMode)stopGps();
   pathTracker.reset();
   const port=usb;usb=null;port?.close();
   if(media)media.getTracks().forEach(t=>t.stop());
@@ -719,8 +767,9 @@ $("consent").onchange=()=>{
 };
 $("stop").onclick=stop;
 window.addEventListener("deviceorientation",onOrientation);
+if(gpsMode)window.addEventListener("deviceorientationabsolute",onOrientation);
 window.addEventListener("devicemotion",event=>{
-  if(!pathMode||!pathTracker.active)return;
+  if(!(pathMode||gpsMode&&gpsNavigator.detour)||!pathTracker.active)return;
   const time=performance.now();
   pathTracker.ingest(event.accelerationIncludingGravity,time-orientationAt<=500&&pose&&Math.abs(pose.pitch-mountPitch)<=8?pose.yaw:NaN,time);
 });
@@ -756,10 +805,11 @@ navigator.usb?.addEventListener("connect",()=>{
 });
 setInterval(()=>{
   const t=now();
-  if(pathMode&&pathTracker.active&&!pathTracker.snapshot(performance.now(),t).valid){
+  if((pathMode||gpsMode&&gpsNavigator.detour)&&pathTracker.active&&!pathTracker.snapshot(performance.now(),t).valid){
     pathTracker.valid=false;pathHold("Path tracking lost. Restart after establishing a reference.");
   }
-  if(until&&t>=until){if(pathMode)pathHold("Waiting for fresh readings.");else hold("Waiting for fresh readings.");}
+  if(gpsMode&&navigating&&(!gpsNavigator.goal(Date.now())||performance.now()-orientationAt>500))pathHold("Waiting for precise GPS and absolute heading.");
+  if(until&&t>=until){if(pathMode||gpsMode)pathHold("Waiting for fresh readings.");else hold("Waiting for fresh readings.");}
   if(scanUntil&&performance.now()>=scanUntil)showTurn(null);
   if(analyzing&&photo&&t-photo.at_ms>=1200){permissionEpoch++;photo=null;mask();hold("Camera frame expired.");say("detection","Waiting for fresh image.");}
   if(frontAt&&t-frontAt>=2000){grid();say("usbState","Grid stale");hold("No fresh front grid.");}
@@ -796,6 +846,7 @@ if(voiceMode){
     }
   },command=>{
     if(command.kind==="stop"){
+      if(gpsMode){stopGps();speak("Navigation stopped.");return;}
       navigating=false;
       pathTracker.reset();
       pendingTurn=turnTarget=null;
@@ -805,9 +856,17 @@ if(voiceMode){
       return;
     }
     if(command.kind==="status"){
-      speak(lastVoiceReport);
+      const goal=gpsMode&&gpsNavigator.goal(Date.now());
+      speak(goal?`${Math.round(goal.remaining_m)} metres remaining. ${lastVoiceReport}`:lastVoiceReport);
       return;
     }
+    if(gpsMode){
+      if(command.target){$("gpsDestination").value=command.target;searchGps();}
+      else if(command.kind==="choose")selectGps(command.choice-1);
+      else speak("Say Sarathi navigate to a destination, or enter one on screen.");
+      return;
+    }
+    if(command.kind==="choose")return;
     if(pathMode&&!pathTracker.active){speak("Face the intended direction and tap Start straight path test.");return;}
     navigating=true;
     completedTurn=null;
@@ -852,4 +911,102 @@ if(autoMode){
 }else{
   $("accessHelp").hidden=true;
   unlock();
+}
+function readGps(position){
+  return {lng:position.coords.longitude,lat:position.coords.latitude,accuracy:position.coords.accuracy,timestamp:position.timestamp};
+}
+function gpsError(){
+  gpsFix=null;
+  if(gpsNavigator.route)gpsNavigator.update(null,Date.now());
+  permissionEpoch++;
+  say("gpsStatus","Location unavailable. Enable precise location.");
+  if(navigating)pathHold("GPS unavailable.");
+}
+function refreshGps(position){
+  const fix=readGps(position);
+  if(!usableFix(fix,Date.now()))return gpsError();
+  if(gpsFix&&fix.timestamp<gpsFix.timestamp)return;
+  gpsFix=fix;
+  if(!gpsNavigator.route){say("gpsStatus",`GPS accuracy approximately ${Math.round(fix.accuracy)} m.`);return;}
+  const status=gpsNavigator.update(fix,Date.now());permissionEpoch++;
+  say("gpsStatus",`${status.replaceAll("_"," ")} | GPS accuracy ${Math.round(fix.accuracy)} m`);
+  if(status==="arrived"){
+    navigating=false;pathTracker.reset();pendingTurn=turnTarget=null;
+    if(gpsWatch!==null)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;
+    hold("Near destination. Check the surroundings.");
+    speak("You are near the destination. Verify your surroundings.");
+    return;
+  }
+  if(status==="route_end")pathHold("Mapped route ends here. Destination location needs independent confirmation.");
+  else if(status!=="walking")pathHold("GPS route deviation or location unavailable.");
+  if(gpsNavigator.needsReroute(Date.now())&&!gpsPlanning&&gpsDestination){
+    gpsNavigator.lastReroute=Date.now();planGps(gpsDestination,true);
+  }
+}
+async function gpsPosition(){
+  if(!navigator.geolocation)throw Error("Geolocation unavailable.");
+  if(gpsWatch===null)gpsWatch=navigator.geolocation.watchPosition(refreshGps,gpsError,{enableHighAccuracy:true,maximumAge:0,timeout:12000});
+  if(!usableFix(gpsFix,Date.now())){
+    const position=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,maximumAge:0,timeout:15000}));
+    gpsFix=readGps(position);
+  }
+  if(!usableFix(gpsFix,Date.now()))throw Error("Wait for a more accurate GPS fix outdoors.");
+  return gpsFix;
+}
+function stopGps(){
+  gpsEpoch++;gpsPlanning=false;navigating=false;gpsNavigator.reset();gpsDestination=null;gpsPlaces=[];gpsFix=null;
+  if(gpsWatch!==null)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;
+  permissionEpoch++;pathTracker.reset();pendingTurn=turnTarget=completedTurn=null;
+  $("gpsChoices").replaceChildren();say("gpsStatus","Navigation stopped.");say("gpsInstruction","");hold("Navigation stopped.");
+}
+async function searchGps(){
+  const query=$("gpsDestination").value.trim();
+  if(!query){say("gpsStatus","Enter a destination.");return;}
+  stopGps();const epoch=gpsEpoch;gpsPlanning=true;
+  say("gpsStatus","Getting precise location and finding destinations.");
+  try{
+    const fix=await gpsPosition();if(epoch!==gpsEpoch)return;
+    const result=await post("route",{action:"search",origin:[fix.lng,fix.lat],destination:query});
+    if(epoch!==gpsEpoch)return;
+    gpsPlaces=result.places||[];
+    if(!gpsPlaces.length){say("gpsStatus","No matching destination. Try a more specific name.");return;}
+    $("gpsChoices").replaceChildren(...gpsPlaces.map((place,index)=>{
+      const button=document.createElement("button");button.type="button";button.textContent=`${index+1}. ${place.label}`;
+      button.onclick=()=>selectGps(index);return button;
+    }));
+    say("gpsStatus","Choose a destination to calculate a pedestrian route.");
+    speak("Choose a destination. "+gpsPlaces.map((p,i)=>`Option ${i+1}, ${p.label}`).join(". "));
+  }catch(e){if(epoch===gpsEpoch)say("gpsStatus",e.message||"Destination lookup failed.");}
+  finally{if(epoch===gpsEpoch)gpsPlanning=false;}
+}
+function selectGps(index){
+  if(gpsPlanning||!gpsPlaces[index])return;
+  planGps(gpsPlaces[index],false);
+}
+async function planGps(place,reroute){
+  const epoch=++gpsEpoch;gpsPlanning=true;navigating=false;permissionEpoch++;
+  pendingTurn=turnTarget=completedTurn=null;
+  if(!reroute)pathTracker.reset();
+  say("gpsStatus",reroute?"Updating the walking route.":"Calculating a pedestrian route.");hold("Waiting for route.");
+  try{
+    const fix=await gpsPosition();if(epoch!==gpsEpoch)return;
+    const route=await post("route",{action:"plan",origin:[fix.lng,fix.lat],destination:place.point});
+    if(epoch!==gpsEpoch)return;
+    const latest=usableFix(gpsFix,Date.now())?gpsFix:fix;
+    gpsNavigator.setRoute(route,latest,Date.now());pathTracker.reset();
+    gpsDestination=place;gpsPlaces=[];$("gpsChoices").replaceChildren();navigating=true;lastPathPhase="";gpsSpokenStep=-1;
+    say("destination",place.label);say("gpsStatus",`Walking route to ${place.label}. ${Math.ceil(route.duration_s/60)} min estimated.`);
+    speak(reroute?"Walking route updated.":`Walking route to ${place.label} ready. Face the route direction.`);
+  }catch(e){if(epoch===gpsEpoch){
+    say("gpsStatus",e.message||"Routing unavailable.");
+    navigating=reroute&&!!gpsNavigator.route;
+    pathHold(reroute?"Route update failed. Waiting for a reliable route fix.":"Route unavailable. Try finding the destination again.");
+  }}
+  finally{if(epoch===gpsEpoch)gpsPlanning=false;}
+}
+if(gpsMode){
+  $("gpsControls").hidden=false;
+  $("gpsSearch").onclick=searchGps;$("gpsStop").onclick=()=>{stopGps();speak("Navigation stopped.");};
+  $("gpsDestination").onkeydown=event=>{if(event.key==="Enter")searchGps();};
+  say("modeLabel","GPS ROUTE TEST");say("destination","Enter a destination or say Sarathi, navigate to a place.");
 }

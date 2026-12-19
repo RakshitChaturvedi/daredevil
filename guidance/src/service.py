@@ -23,6 +23,14 @@ def client(service):
                                                retries={"total_max_attempts": 1}))
 
 
+@lru_cache(maxsize=2)
+def routing_client(service):
+    import boto3
+    from botocore.config import Config
+    return boto3.client(service, config=Config(connect_timeout=3, read_timeout=9,
+                                               retries={"total_max_attempts": 1}))
+
+
 def key(event):
     session = event.get("scan")
     if not isinstance(session, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session):
