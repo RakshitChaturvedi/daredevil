@@ -1,6 +1,7 @@
 """Camera-only route experiment. No depth, floor or motor inputs or permits."""
 from engine import COLUMN, CAMERA_AGE, delta, heading, hold, corridor_obstacle
 from path_recovery import gps_target
+from indoor_route import indoor_target
 
 
 def camera_route(sample, camera, previous, now):
@@ -16,10 +17,19 @@ def camera_route(sample, camera, previous, now):
     blocked=camera.get("blocked")
     if not isinstance(blocked,list) or len(blocked)!=4 or any(type(x) is not bool for x in blocked):
         return hold("vision_unknown"), None
-    route, problem=gps_target(sample,camera,now,delta)
+    indoor=sample.get("indoor_tracking") is True
+    route, problem=(indoor_target(sample,camera,now,delta) if indoor else gps_target(sample,camera,now,delta))
     if problem:
         return hold(problem), None
     yaw=sample["yaw_deg"]
+    if indoor and route["near_destination"]:
+        current={"at":camera["at_ms"],"arrival":True}
+        cue=hold("indoor_arrival_confirming")
+        cue["path"]={**route,"phase":"arrival_confirming"}
+        if previous and previous.get("arrival") and 0<current["at"]-previous["at"]<=2000:
+            cue["reason"]="indoor_arrived";cue["path"]["phase"]="arrived"
+        return cue,current
+    if previous and previous.get("arrival"):previous=None
     ahead=any(blocked[1:3])
     choices=[i for i in range(3) if not any(blocked[i:i+2])]
     state="detour" if ahead else "following" if route["on_path"] and route["aligned"] else "rejoining"

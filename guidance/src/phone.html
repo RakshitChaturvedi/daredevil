@@ -45,7 +45,7 @@ body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:
 body.voice-app.camera-test #cameraPanel{position:static;width:auto;height:auto;opacity:1;pointer-events:auto;padding:14px;overflow:visible}
 @media(max-width:740px){main{grid-template-columns:1fr;gap:12px}section{padding:14px}button{font-size:14px}header strong{font-size:20px}header{padding:12px 0}}
 </style>
-<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/path_tracker.js" defer></script><script src="/gps_navigation.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>
+<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/path_tracker.js" defer></script><script src="/gps_navigation.js" defer></script><script src="/indoor_navigation.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>
 </head>
 <body>
 <header><strong><b>➤</b>Sarathi</strong><small id="backend">Camera bench</small></header>
@@ -66,6 +66,15 @@ body.voice-app.camera-test #cameraPanel{position:static;width:auto;height:auto;o
 <label>Measured step length (metres) <input id="stride" type="number" min="0.25" max="1.2" step="0.01" value="0.65"></label>
 <button id="pathStart" type="button">Start straight path test</button>
 <p id="pathStatus">Face the intended direction. Displacement is experimental and may drift.</p>
+</div>
+<div id="indoorControls" hidden>
+<p>Choose two points on the 6 m × 6 m floor grid (each square is 0.5 m). Stand at the actual start and face the destination before starting.</p>
+<div class="controls"><button id="indoorSetStart" type="button">Mark start</button><button id="indoorSetDestination" type="button">Mark destination</button></div>
+<div style="position:relative;width:100%;aspect-ratio:1;max-width:360px;margin:auto"><canvas id="indoorMap" width="360" height="360" aria-label="Indoor floor grid"></canvas></div>
+<p id="indoorSelection">Select a start and destination.</p>
+<label>Measured step length (metres) <input id="indoorStride" type="number" min="0.25" max="1.2" step="0.01" value="0.65"></label>
+<div class="controls"><button id="indoorStart" type="button">Start indoor route</button><button id="indoorPause" type="button">Pause / resume</button><button id="indoorStop" type="button">Stop route</button></div>
+<p id="indoorStatus" role="status">Waiting for camera and local route.</p>
 </div>
 <div id="gpsControls" hidden>
 <label>Destination <input id="gpsDestination" type="text" maxlength="200" placeholder="Place or street address"></label>

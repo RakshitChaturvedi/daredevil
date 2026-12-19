@@ -106,6 +106,17 @@ This isolated Windows test mode uses phone GPS, absolute orientation, step estim
 4. Search for a nearby place and select the correct result. The engine displays route distance, current instruction and recovery phase. For local detours, enter a measured step length and have a sighted observer check each move. Observe the change from detour or passing obstacle to rejoining and following. Deliberately move well away from the walking route under supervision to test GPS rerouting.
 5. Stop the route before ending the experiment. To remove the private test proxy later, run `tailscale serve --https=8443 off`.
 
+## Indoor route mode on the phone-only test server
+
+Open the same private HTTPS server with `?mode=indoor-camera`. No GPS coordinates or online route request are used. The grid is 6 m by 6 m, each square represents 0.5 m, and the selected start-to-destination line defines the original path. Choose physical positions corresponding to the scale of the grid (2–4 m apart works well for a short test).
+
+1. Tap **Start camera test**, allow the rear camera, microphone and motion sensors. Check that the live camera boxes appear and phone orientation updates.
+2. Tap **Mark start**, choose a point (green), then choose a second point (red). Measure normal step length and enter it. Stand at the actual start, hold the phone steadily pointing directly at the actual destination, then tap **Start indoor route**.
+3. The dashed line is the intended route; the blue point is the step-based estimated position in the same frame. Test with a chair, person or other recognizable obstacle, with a sighted observer. The backend uses the camera only to identify potentially obstructed viewing directions. Observe **detour**, **rejoining**, and **following** as the estimated position returns toward the line. Near the destination it stops and reports estimated arrival after a second fresh camera observation.
+4. For voice control, say **Sarathi, mark start**, **Sarathi, mark destination**, **Sarathi, start indoor navigation**, **Sarathi, status**, **Sarathi, repeat that**, **Sarathi, pause**, **Sarathi, resume navigation**, or **Sarathi, stop**. Marking commands select which point the next grid tap sets. Pause preserves the position estimate; if tracking failed, resume requires a deliberate restart from the marked start.
+
+The position estimate depends on measured step length and phone orientation. Sliding the phone, rotating it independently of the body, undetected steps and drift can produce misleading offsets. Recognized camera objects do not establish real clearance or safe floor conditions. Keep the experiment supervised and compare the blue marker with the real floor position.
+
 ## Powered stand integration
 
 Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.

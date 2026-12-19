@@ -13,7 +13,7 @@ from engine import heading, hold
 from gps_route import request_route, RouteUnavailable
 
 ASSETS = {"/": "phone.html", "/usb.js": "usb.js", "/orientation.js": "orientation.js",
-          "/voice_commands.js": "voice_commands.js", "/path_tracker.js": "path_tracker.js", "/gps_navigation.js": "gps_navigation.js", "/phone.js": "phone.js"}
+          "/voice_commands.js": "voice_commands.js", "/path_tracker.js": "path_tracker.js", "/gps_navigation.js": "gps_navigation.js", "/indoor_navigation.js": "indoor_navigation.js", "/phone.js": "phone.js"}
 LIMIT = 450_000
 HEADERS = {
     "cache-control": "no-store",

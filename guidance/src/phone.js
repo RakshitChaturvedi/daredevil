@@ -8,9 +8,12 @@ const ctx=raw.getContext("2d");
 const scanId=()=>crypto.randomUUID().replaceAll("-","");
 const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
 const mode=new URLSearchParams(location.search).get("mode");
-const cameraOnly=mode==="gps-camera";
+const indoorMode=mode==="indoor-camera";
+const cameraOnly=mode==="gps-camera"||indoorMode;
+const indoorPlan=new IndoorPlan();
+let indoorSelect="start",indoorRemaining=null,indoorPaused=false;
 const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||cameraOnly;
-const gpsMode=mode==="gps"||cameraOnly;
+const gpsMode=mode==="gps"||mode==="gps-camera";
 const gpsNavigator=new GpsNavigator();
 let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
 const fixtureMode=!voiceMode&&mode==="motor-stand";
@@ -225,6 +228,7 @@ function announceStop(text,cause){
   }
 }
 function pathHold(message){
+  lastVoiceReport=message;
   pendingTurn=turnTarget=null;
   showTurn(null);
   hold(message);
@@ -232,6 +236,31 @@ function pathHold(message){
 }
 function showCorridor(result,evidence,sent){
   const context=result.corridor_context;
+  if(indoorMode){
+    if(!navigating)return hold("Mark a start and destination, then start the indoor route.");
+    const path=result.path,candidate=result.corridor;
+    if(path){
+      indoorRemaining=path.remaining_m;
+      say("indoorStatus",`${path.phase.replaceAll("_"," ")} | ${path.remaining_m.toFixed(2)} m estimated remaining | offset ${path.cross_track_m.toFixed(2)} m`);
+      drawIndoorMap();
+    }
+    if(result.reason==="indoor_arrived"){
+      navigating=false;pendingTurn=turnTarget=null;permissionEpoch++;
+      hold("Estimated near the marked destination. Verify the actual position.");
+      say("indoorStatus","Estimated destination reached. Verify actual position.");
+      if(!speak("Stop. Estimated destination reached. Verify your position.")&&voice){speechSynthesis.cancel();setTimeout(()=>speak("Stop. Estimated destination reached. Verify your position."),100);}
+      return;
+    }
+    if(result.reason==="indoor_arrival_confirming"){turnTarget=null;showTurn(null);return hold("Checking estimated arrival.");}
+    if(!candidate||candidate.expires_ms<=now()){
+      if(result.reason==="corridor_confirming"){turnTarget=null;showTurn(null);return hold("Confirming a fresh camera view.");}
+      return pathHold(result.reason.replaceAll("_"," "));
+    }
+    if(!candidate.turn_deg&&path?.phase!==lastPathPhase){
+      const phrase=path.phase==="following"?"Original route direction observed. Inspect the view ahead.":path.phase==="passing_obstacle"?"Return direction blocked. Inspect the view alongside the obstacle.":"Inspect the view toward the original path.";
+      if(speak(phrase))lastPathPhase=path.phase;
+    }
+  }
   if(gpsMode){
     if(!navigating)return hold("Set a GPS walking route first.");
     const path=result.path, candidate=result.corridor;
@@ -491,7 +520,7 @@ async function analyze(learn=false){
     if(epoch!==photoEpoch)return;
     if(!v.stored||now()-stamp>=1200)throw Error(v.problem||"Frame expired. Retry with a stable connection.");
     showVision(v);
-    if(cameraOnly&&gpsMode&&navigating)await cameraGuide(v,epoch);
+    if(cameraOnly&&navigating)await cameraGuide(v,epoch);
     if(learn)reference=v.problem==="reference_saved";
     if(v.problem==="scene_changed"||v.problem==="need_reference"){
       reference=false;pause();say("detection","Scene changed substantially. Set a new empty view.");
@@ -651,6 +680,7 @@ function stop(){
   voiceControl?.stop();
   navigating=false;
   if(gpsMode)stopGps();
+  if(indoorMode)stopIndoor();
   pathTracker.reset();
   const port=usb;usb=null;port?.close();
   if(media)media.getTracks().forEach(t=>t.stop());
@@ -777,7 +807,7 @@ $("stop").onclick=stop;
 window.addEventListener("deviceorientation",onOrientation);
 if(gpsMode)window.addEventListener("deviceorientationabsolute",onOrientation);
 window.addEventListener("devicemotion",event=>{
-  if(!(pathMode||gpsMode&&gpsNavigator.detour)||!pathTracker.active)return;
+  if(!(pathMode||indoorMode&&(navigating||indoorPaused)||gpsMode&&gpsNavigator.detour)||!pathTracker.active)return;
   const time=performance.now();
   pathTracker.ingest(event.accelerationIncludingGravity,time-orientationAt<=500&&pose&&Math.abs(pose.pitch-mountPitch)<=8?pose.yaw:NaN,time);
 });
@@ -813,11 +843,11 @@ navigator.usb?.addEventListener("connect",()=>{
 });
 setInterval(()=>{
   const t=now();
-  if((pathMode||gpsMode&&gpsNavigator.detour)&&pathTracker.active&&!pathTracker.snapshot(performance.now(),t).valid){
+  if((pathMode||indoorMode&&navigating||gpsMode&&gpsNavigator.detour)&&pathTracker.active&&!pathTracker.snapshot(performance.now(),t).valid){
     pathTracker.valid=false;pathHold("Path tracking lost. Restart after establishing a reference.");
   }
   if(gpsMode&&navigating&&(!gpsNavigator.goal(Date.now())||performance.now()-orientationAt>500))pathHold("Waiting for precise GPS and absolute heading.");
-  if(until&&t>=until){if(pathMode||gpsMode)pathHold("Waiting for fresh readings.");else hold("Waiting for fresh readings.");}
+  if(until&&t>=until){if(pathMode||gpsMode||indoorMode)pathHold("Waiting for fresh readings.");else hold("Waiting for fresh readings.");}
   if(scanUntil&&performance.now()>=scanUntil)showTurn(null);
   if(analyzing&&photo&&t-photo.at_ms>=1200){permissionEpoch++;photo=null;mask();hold("Camera frame expired.");say("detection","Waiting for fresh image.");}
   if(frontAt&&t-frontAt>=2000){grid();say("usbState","Grid stale");hold("No fresh front grid.");}
@@ -853,7 +883,11 @@ if(voiceMode){
       say("note",message);
     }
   },command=>{
-    if(command.kind==="stop"){
+    if(command.kind==="repeat"){speak(lastVoiceReport);return;}
+    if(command.kind==="pause"&&indoorMode){pauseIndoor();return;}
+    if(command.kind==="resume"&&indoorMode){resumeIndoor();return;}
+    if(command.kind==="stop"||command.kind==="pause"){
+      if(indoorMode){stopIndoor();speak("Indoor route stopped.");return;}
       if(gpsMode){stopGps();speak("Navigation stopped.");return;}
       navigating=false;
       pathTracker.reset();
@@ -864,8 +898,19 @@ if(voiceMode){
       return;
     }
     if(command.kind==="status"){
+      if(indoorMode){
+        const location=pathTracker.active?indoorPlan.position(pathTracker.x,pathTracker.y):null;
+        speak(navigating&&Number.isFinite(indoorRemaining)?`Estimated grid position ${location?.x.toFixed(1)}, ${location?.y.toFixed(1)} metres. ${indoorRemaining.toFixed(1)} metres remaining. ${lastVoiceReport}`:$("indoorStatus").textContent);return;
+      }
       const goal=gpsMode&&gpsNavigator.goal(Date.now());
       speak(goal?`${Math.round(goal.remaining_m)} metres remaining. ${lastVoiceReport}`:lastVoiceReport);
+      return;
+    }
+    if(indoorMode){
+      if(command.kind==="mark_start")selectIndoor("start");
+      else if(command.kind==="mark_destination")selectIndoor("destination");
+      else if(command.kind==="navigate"&&!command.target)startIndoor();
+      else speak("Tap the floor grid to mark the start and destination, then say Sarathi start indoor navigation.");
       return;
     }
     if(gpsMode){
@@ -874,7 +919,7 @@ if(voiceMode){
       else speak("Say Sarathi navigate to a destination, or enter one on screen.");
       return;
     }
-    if(command.kind==="choose")return;
+    if(command.kind!=="navigate"&&command.kind!=="resume")return;
     if(pathMode&&!pathTracker.active){speak("Face the intended direction and tap Start straight path test.");return;}
     navigating=true;
     completedTurn=null;
@@ -915,7 +960,7 @@ if(cameraOnly){
   $("gate").hidden=false;$("token").hidden=true;
   $("unlock").onclick=()=>connectCloud(true);
   document.body.classList.add("camera-test");
-  say("accessHelp","Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
+  say("accessHelp",indoorMode?"Allow rear camera, microphone and motion access. Stand at the marked start and face the destination. No GPS or ESP32 is required.":"Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
 }else if(autoMode){
   if(sharedAccess||sessionStorage.getItem(phoneAccessKey)){
     $("gate").hidden=true;
@@ -1026,15 +1071,78 @@ if(gpsMode){
 }
 
 async function cameraGuide(v,epoch){
-  if(!pose||performance.now()-orientationAt>500||Math.abs(pose.pitch-mountPitch)>8)return pathHold("Waiting for fresh absolute phone orientation.");
-  const goal=gpsNavigator.goal(Date.now());
-  if(!goal)return pathHold("Waiting for a reliable GPS route.");
+  if(!pose||performance.now()-orientationAt>500||Math.abs(pose.pitch-mountPitch)>8)return pathHold(indoorMode?"Waiting for fresh phone orientation.":"Waiting for fresh absolute phone orientation.");
+  const goal=indoorMode?null:gpsNavigator.goal(Date.now());
+  if(!indoorMode&&!goal)return pathHold("Waiting for a reliable GPS route.");
   const revision=permissionEpoch,steps=pathTracker.steps,stamp=now();
-  const data={scan,at_ms:stamp,yaw_deg:pose.yaw,orientation_available:true,
-    gps_goal:{...goal,at_ms:Math.round(goal.at_ms+offset)}};
-  if(gpsNavigator.detour){data.path_tracking=true;data.path_pose=pathTracker.snapshot(performance.now(),stamp);}
+  const data={scan,at_ms:stamp,yaw_deg:pose.yaw,orientation_available:true};
+  if(indoorMode){data.indoor_tracking=true;data.indoor_distance_m=indoorPlan.length;data.path_pose=pathTracker.snapshot(performance.now(),stamp);}
+  else {
+    data.gps_goal={...goal,at_ms:Math.round(goal.at_ms+offset)};
+    if(gpsNavigator.detour){data.path_tracking=true;data.path_pose=pathTracker.snapshot(performance.now(),stamp);}
+  }
   const result=await post("camera-guide",data);
   if(epoch!==photoEpoch||revision!==permissionEpoch||!navigating)return;
   if(!pose||Math.abs(headingDelta(pose.yaw,data.yaw_deg))>4||steps!==pathTracker.steps)return pathHold("Position changed. Checking a new view.");
   showCorridor(result,{cameraAt:v.at_ms,columns:[]},performance.now());
+}
+
+function drawIndoorMap(){
+  if(!indoorMode)return;
+  const canvas=$("indoorMap"),ctx=canvas.getContext("2d"),scale=canvas.width/6;
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle="#d2e2df";ctx.lineWidth=1;
+  for(let i=0;i<=12;i++){const p=i*scale/2;ctx.beginPath();ctx.moveTo(p,0);ctx.lineTo(p,canvas.height);ctx.moveTo(0,p);ctx.lineTo(canvas.width,p);ctx.stroke();}
+  const point=(p,color)=>{if(!p)return;ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x*scale,p.y*scale,7,0,Math.PI*2);ctx.fill();};
+  if(indoorPlan.start&&indoorPlan.destination){ctx.strokeStyle="#006b5d";ctx.lineWidth=3;ctx.setLineDash([7,5]);ctx.beginPath();ctx.moveTo(indoorPlan.start.x*scale,indoorPlan.start.y*scale);ctx.lineTo(indoorPlan.destination.x*scale,indoorPlan.destination.y*scale);ctx.stroke();ctx.setLineDash([]);}
+  point(indoorPlan.start,"#217346");point(indoorPlan.destination,"#c84a33");
+  if(pathTracker.active)point(indoorPlan.position(pathTracker.x,pathTracker.y),"#2169ad");
+  const describe=p=>p?`${p.x.toFixed(1)}, ${p.y.toFixed(1)} m`:"unset";
+  say("indoorSelection",`Green start: ${describe(indoorPlan.start)} | Red destination: ${describe(indoorPlan.destination)} | Route ${indoorPlan.length.toFixed(1)} m. Blue is estimated position.`);
+}
+function selectIndoor(kind){
+  if(navigating||indoorPaused){speak("Stop the indoor route before changing points.");return;}
+  indoorSelect=kind;say("indoorStatus",`Tap the grid to mark the ${kind}.`);
+  speak(`Tap the grid to mark the ${kind}.`);
+}
+function stopIndoor(){
+  indoorPaused=false;navigating=false;permissionEpoch++;pendingTurn=turnTarget=completedTurn=null;
+  pathTracker.reset();indoorRemaining=null;lastPathPhase="";
+  say("indoorStatus","Indoor route stopped.");hold("Indoor route stopped.");drawIndoorMap();
+}
+function pauseIndoor(){
+  if(!navigating)return;
+  indoorPaused=true;navigating=false;permissionEpoch++;pendingTurn=turnTarget=null;hold("Indoor guidance paused.");
+  say("indoorStatus","Paused. Local movement tracking continues.");lastVoiceReport="Indoor guidance paused.";speak(lastVoiceReport);
+}
+function resumeIndoor(){
+  if(!indoorPaused){speak("There is no paused indoor route.");return;}
+  if(!pathTracker.snapshot(performance.now(),now()).valid||pathTracker.uncertainty>.8){say("indoorStatus","Tracking lost. Stop and return to the marked start.");speak("Tracking is lost. Stop and return to the marked start.");return;}
+  indoorPaused=false;navigating=true;permissionEpoch++;lastPathPhase="";completedTurn=null;
+  say("indoorStatus","Resumed. Rechecking camera evidence.");speak("Indoor guidance resumed.");
+}
+async function startIndoor(){
+  if(indoorPaused){speak("Say Sarathi resume navigation, or stop the existing route first.");return;}
+  if(navigating){speak("Indoor route already active.");return;}
+  if(indoorPlan.length<.5||indoorPlan.length>9){say("indoorStatus","Select different start and destination points.");speak("Mark two different points on the grid.");return;}
+  if(!media||!analyzing){say("indoorStatus","Start the camera test first.");speak("Start the camera test first.");return;}
+  try{
+    if(typeof window.DeviceMotionEvent?.requestPermission==="function"&&await window.DeviceMotionEvent.requestPermission()!=="granted")throw Error("Motion permission required.");
+  }catch(e){say("indoorStatus",e.message||"Motion permission unavailable.");return;}
+  const time=performance.now();
+  if(!pose||time-orientationAt>500||!pathTracker.start(pose.yaw,Number($("indoorStride").value),time)){say("indoorStatus","Fresh phone orientation and measured step length required.");return;}
+  mountPitch=pose.pitch;permissionEpoch++;pendingTurn=turnTarget=completedTurn=null;lastPathPhase="";
+  navigating=true;indoorRemaining=indoorPlan.length;scan=scanId();voice="speechSynthesis" in window;
+  say("indoorStatus",`Indoor route started. ${indoorPlan.length.toFixed(1)} metres estimated.`);drawIndoorMap();
+  speak("Indoor route started. Check the surroundings and wait for a fresh camera observation.");
+}
+if(indoorMode){
+  $("indoorControls").hidden=false;
+  $("indoorSetStart").onclick=()=>selectIndoor("start");$("indoorSetDestination").onclick=()=>selectIndoor("destination");
+  $("indoorStart").onclick=startIndoor;$("indoorPause").onclick=()=>indoorPaused?resumeIndoor():pauseIndoor();$("indoorStop").onclick=()=>{stopIndoor();speak("Indoor route stopped.");};
+  $("indoorMap").onclick=event=>{if(navigating||indoorPaused)return;const box=event.currentTarget.getBoundingClientRect();if(indoorPlan.setPoint(indoorSelect,(event.clientX-box.left)*6/box.width,(event.clientY-box.top)*6/box.height)){if(indoorSelect==="start")indoorSelect="destination";drawIndoorMap();say("indoorStatus",indoorPlan.start&&indoorPlan.destination?"Stand at the green point, face the red point, then start indoor route.":"Tap the grid to mark the destination.");}};
+  say("modeLabel","INDOOR CAMERA / LOCAL ROUTE TEST");say("unlock","Start camera test");
+  say("destination","Say Sarathi mark start, mark destination, start indoor navigation, status, pause, resume, or stop.");
+  say("benchFooter","Indoor camera-only experiment. Mark a real floor distance. Estimated position may drift. Use sighted supervision.");
+  drawIndoorMap();
 }

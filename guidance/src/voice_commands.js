@@ -5,11 +5,16 @@ function parseCaneCommand(transcript){
   const match=/^(?:hey )?(?:sarathi|saarathi|sarati)\s+(.+)$/.exec(text);
   if(!match)return null;
   const request=match[1];
-  if(["stop","stop navigation","pause"].includes(request))return {kind:"stop"};
-  if(["status","what do you see","what is ahead"].includes(request))return {kind:"status"};
+  if(["stop","stop navigation"].includes(request))return {kind:"stop"};
+  if(["pause","pause navigation"].includes(request))return {kind:"pause"};
+  if(["resume","resume navigation"].includes(request))return {kind:"resume"};
+  if(["repeat","repeat that"].includes(request))return {kind:"repeat"};
+  if(["mark start","set start","set starting point","mark starting point"].includes(request))return {kind:"mark_start"};
+  if(["mark destination","set destination","mark end","set end point"].includes(request))return {kind:"mark_destination"};
+  if(["status","where am i","where am i right now","what do you see","what is ahead"].includes(request))return {kind:"status"};
   const choice=/^(?:choose |select )?option (one|two|three|[123])$/.exec(request);
   if(choice)return {kind:"choose",choice:({one:1,two:2,three:3})[choice[1]]||Number(choice[1])};
-  if(["navigate","start navigation","resume navigation"].includes(request))return {kind:"navigate"};
+  if(["navigate","start navigation","start indoor navigation","start indoor route","navigate indoors"].includes(request))return {kind:"navigate"};
   const target=/^(?:navigate|go|head) to (?:the )?([\p{L}\p{N}][\p{L}\p{N} '-]{1,198})$/u.exec(request);
   return target?{kind:"navigate",target:target[1]}:null;
 }
