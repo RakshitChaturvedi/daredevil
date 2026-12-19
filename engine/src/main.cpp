@@ -13,6 +13,8 @@ Engine rules;
 Profile policy; // No validated mount or freshness policy supplied.
 Scalar f; Grid g;
 const char *device="stick01";
+// Poll slightly slower than the 5 Hz front sensor to tolerate timing jitter.
+constexpr Ms sensorPeriodMs=220;
 char session[33],json[1536];
 Ms seq=0,lastDown=-1,lastGrid=-1,healthAt=0,nextRead=0,lastLoop=0;
 unsigned missedF=0,missedG=0,timeouts=0,errors=0,loopMs=0;
@@ -102,14 +104,14 @@ void setup(){
  downward.setBus(&Wire);downward.setTimeout(50);
  readyF=a&&downward.init();if(readyF)downward.startContinuous(100);
  readyG=b&&grid.begin(0x29,Wire1)&&grid.setResolution(16)&&grid.setRangingFrequency(5)&&grid.setTargetOrder(SF_VL53L5CX_TARGET_ORDER::STRONGEST)&&grid.startRanging();
- errors=(!readyF)+(!readyG);health();nextRead=nowMs()+400;
+ errors=(!readyF)+(!readyG);health();nextRead=nowMs()+sensorPeriodMs;
 }
 void loop(){
  stopPins();
  Ms t=nowMs();loopMs=lastLoop?unsigned(t-lastLoop):0;lastLoop=t;
  while(Serial.available()){int c=Serial.read();if(c=='F'&&!manual){policy=Profile();rules=Engine();nCal=0;beginRecord("calibrating",nowMs());Serial.println("}");}
  if(c=='!'){manual=true;stopPins();beginRecord("manual_stop",nowMs());Serial.println("}");decide();}}
- if(t>=nextRead){nextRead=t+400;readDown();readGrid();calibrate();decide();}
+ if(t>=nextRead){nextRead=t+sensorPeriodMs;readDown();readGrid();calibrate();decide();}
  delay(2);
 }
 

@@ -23,3 +23,15 @@ The supervisor checks raw streams, sequence, age, timestamp skew, calibration, t
 From steering_tests on Windows with Webots R2027a, Python and g++ run python run.py. Set WEBOTS_EXE if needed. Run g++ -std=c++17 check.cpp -o check.exe and then .\check.exe for direct supervisor assertions. Webots loads worlds/Drive.wbt, sends observations through the C++ host and applies the approved duty to the wheel velocity target. See frames.csv and summary.csv. Each of 17 scenarios has 22 updates. Inputs use nearest of each 2 by 2 group from 64 forward rays and one downward ray. A known flat reference is taken at the start of each scenario.
 
 The cane stays fixed. These tests verify commands and wheel rotation direction. They do not measure path clearance, steering force, user response or stopping distance. Freeze injects a time jump, not an MCU crash. Occlusion intercepts the floor beam after calibration. Calibration with a blocked beam, tilt, smaller floor changes, poor returns and walking require further validation. The simulation omits physical noise, real sensor latency and PWM electronics. Thresholds are provisional.
+
+## Angle control on a simulated fixture
+
+`steering_controller/AngleSteering.h` accepts a relative wheel turn of up to 30° within a ±40° test envelope around a homed encoder. Each request must have a new ID. The gate requires speech completion for its Stop announcement, a separate stopped confirmation, closed stand interlocks and a fresh local obstacle permit in the same direction. Stale wheel feedback and an opened interlock cancel the turn. Output tapers toward the target and goes to zero within the simulated 2° stopping tolerance.
+
+The new angle gate is exercised in `steering_tests/check.cpp`. It has no wiring adapter to the board. The N20 speed rating is insufficient to measure steering angle. A powered angle test needs actual feedback on the steering output, a measured home position, a physical stop circuit and a verified fault input. Use a guarded stand and an independent motor cutoff before arming.
+
+## One-shot motor check
+
+The separate PlatformIO target `motor_pulse` is for a guarded stand only. It uses GPIO4 and GPIO5 for the driver and leaves GPIO7 and GPIO10 untouched. The current startup test requests one 200 ms pulse at full duty per boot. The AA pack switch is the independent physical cutoff and must be within reach. A supervised worker clears PWM at expiry. The test can show whether the wheel moves under this command. It has no rotation counter.
+
+With the fixture firmware installed and the native USB connected to a Windows laptop, run `tools/motor_pulse.py` with the verified ESP32 COM port. The launcher checks the firmware, requires an attended fixture confirmation, speaks **Stop**, and rechecks one-shot readiness before requesting the pulse. Installing the fixture firmware replaces the current board program. Keep motor power disconnected during firmware changes.
