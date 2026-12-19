@@ -7,6 +7,10 @@ raw.width=frame.width;raw.height=frame.height;
 const ctx=raw.getContext("2d");
 const scanId=()=>crypto.randomUUID().replaceAll("-","");
 const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
+const mode=new URLSearchParams(location.search).get("mode");
+const voiceMode=location.protocol==="https:"||mode==="voice";
+const fixtureMode=!voiceMode&&mode==="motor-stand";
+const corridorMode=fixtureMode||voiceMode||mode==="corridor";
 let backend="",local=false,access="",offset=0,scan="",run=0;
 let usb=null,decoder,media=null,latestFloor=null,frontAt=0,baseline=null,samples=null;
 let hasStream=false,lastImage=0,lastFrame=0,analyzing=false,reference=false,photo=null;
@@ -17,6 +21,28 @@ let pose=null,framePose=null,mountPitch=null,turnTarget=null;
 let movedAt=0,lastCueAt=0;
 let pendingTurn=null,stopSpeaking=false,stopSpokenAt=-Infinity;
 let completedTurn=null;
+let fixtureArm=null,fixtureBusy=false,fixtureFault=false,fixtureDepth=null,fixtureCandidate=null;
+let lastCorridorHazard="",clearCorridorAt=0;
+let voiceControl=null,navigating=false,lastVoiceReport="Waiting for synchronized readings.";
+const corridorPhrases={
+  person_ahead:"Person detected ahead.",
+  chair_ahead:"Chair detected ahead.",
+  table_ahead:"Table detected ahead.",
+  object_ahead:"Camera detected an obstacle ahead.",
+  range_ahead:"The depth sensor detects an obstacle ahead.",
+  possible_drop:"Possible drop ahead.",
+  possible_step:"Possible step ahead.",
+  floor_unknown:"Floor distance is unknown.",
+  too_close:"Obstacle very close.",
+  unlocated_hazard:"Possible obstacle. Its position is unknown.",
+  heading_correction:"Correcting the corridor heading.",
+  opening_ahead:"Opening detected ahead.",
+  depth_unknown:"Depth data is incomplete."
+};
+const corridorHazards=new Set([
+  "person_ahead","chair_ahead","table_ahead","object_ahead","range_ahead",
+  "possible_drop","possible_step","floor_unknown","too_close","unlocated_hazard"
+]);
 const now=()=>Math.round(performance.timeOrigin+performance.now()+offset);
 async function post(path,body={}){
   const headers={"Content-Type":"application/json","X-Sarathi":"bench"};
@@ -30,13 +56,90 @@ function hold(reason){
   until=0;
   say("action","Hold");
   say("reason",reason);
+  if(corridorMode)say("motorPreview","Motor preview: idle.");
+}
+function releaseFixture(message="Motor idle."){
+  fixtureArm=null;
+  fixtureCandidate=null;
+  if(fixtureMode){
+    say("fixtureEnable","Run one stand pulse");
+    if(!fixtureBusy&&!fixtureFault)say("fixtureStatus",message);
+  }
+}
+function armFixture(){
+  if(!fixtureMode||fixtureBusy||fixtureFault||fixtureArm||document.hidden)return;
+  const waiting=!usb?.live?"Connect the ESP32 over USB."
+    :!analyzing?"Camera analysis needs to be running."
+    :!pose?"Point the rear camera across the room and check phone orientation."
+    :!baseline?"Waiting for a stable flat-floor baseline.":null;
+  if(waiting){say("fixtureStatus",waiting+" Motor idle.");return;}
+  const ticket={spokenAt:null,until:performance.now()+4500,used:false,waitReason:"No new steering decision."};
+  fixtureArm=ticket;
+  say("fixtureEnable","Cancel pulse");
+  setTimeout(()=>{
+    if(fixtureArm===ticket&&!ticket.used)releaseFixture("No pulse sent. "+ticket.waitReason);
+  },4500);
+  voice="speechSynthesis" in window;
+  const started=speak("Stop.",()=>{
+    if(fixtureArm!==ticket)return;
+    ticket.spokenAt=performance.now();
+    say("fixtureStatus","Stop finished. Waiting for a fresh steering decision.");
+  },()=>{
+    releaseFixture();
+    say("fixtureStatus","Stop did not finish. Motor idle.");
+  });
+  if(started)say("fixtureStatus","Waiting for Stop to finish.");
+  else{
+    releaseFixture();
+    say("fixtureStatus","Speech is unavailable or busy. Try Test voice. Motor idle.");
+  }
+}
+async function applyFixtureDecision(candidate,preview,sent){
+  const ticket=fixtureArm, port=usb;
+  if(!ticket||ticket.spokenAt===null||sent<ticket.spokenAt||ticket.used||fixtureBusy||fixtureFault||!port?.live)return;
+  fixtureCandidate=candidate;
+  const yaw=pose?.yaw;
+  const allowed=()=>fixtureArm===ticket&&fixtureCandidate===candidate&&usb===port&&port.live&&analyzing&&!document.hidden
+    &&now()<candidate.expires_ms&&performance.now()<ticket.until&&pose&&yaw!==undefined
+    &&Math.abs(headingDelta(pose.yaw,yaw))<=4
+    &&mountPitch!==null&&Math.abs(pose.pitch-mountPitch)<=8
+    &&fixtureDepth?.[candidate.turn_deg<0?"left":"right"]===true
+    &&photo&&!photo.problem&&now()-photo.at_ms<1200
+    &&!(candidate.turn_deg<0?photo.blocked.slice(0,2):photo.blocked.slice(2)).some(Boolean)
+    &&latestFloor?.row.timeout===false&&valid(latestFloor.row.raw_mm)&&baseline
+    &&Math.abs(latestFloor.row.raw_mm-baseline)<150;
+  if(!allowed()){
+    ticket.waitReason="The candidate expired or the latest sensor and camera checks did not agree.";
+    say("fixtureStatus",ticket.waitReason);
+    return;
+  }
+  ticket.used=true;
+  fixtureBusy=true;
+  try {
+    say("fixtureStatus","Requesting "+preview+" from the ESP32.");
+    await port.fixturePulse(preview,allowed);
+    say("fixtureStatus","Wheel pulse ended. ESP32 confirmed idle.");
+  }catch(error){
+    fixtureFault=true;
+    say("fixtureStatus",error.message+" Switch the AA pack off.");
+  }finally{
+    fixtureBusy=false;
+    fixtureArm=null;
+    fixtureCandidate=null;
+    say("fixtureEnable","Run one stand pulse");
+  }
 }
 function speak(text,onEnd,onFailure){
   if(!voice||speechSynthesis.speaking||speechSynthesis.pending)return false;
   const message=new SpeechSynthesisUtterance(text);
   message.lang="en-IN";
-  message.onend=onEnd;
+  voiceControl?.pauseForSpeech();
+  message.onend=()=>{
+    voiceControl?.resumeAfterSpeech();
+    onEnd?.();
+  };
   message.onerror=event=>{
+    voiceControl?.resumeAfterSpeech();
     onFailure?.();
     if(autoMode&&event.error==="not-allowed"){
       $("gate").hidden=false;
@@ -46,9 +149,9 @@ function speak(text,onEnd,onFailure){
   speechSynthesis.speak(message);
   return true;
 }
-function showTurn(turn,expires=0,evidence=null){
+function showTurn(turn,expires=0,evidence=null,cause=""){
   if(turnTarget)return;
-  if((turn!==-15&&turn!==15)||expires<=now()){
+  if(!Number.isInteger(turn)||Math.abs(turn)<5||Math.abs(turn)>15||expires<=now()){
     pendingTurn=null;
     scanUntil=0;
     say("scanCue","Waiting for a side to inspect.");
@@ -60,36 +163,25 @@ function showTurn(turn,expires=0,evidence=null){
     say("scanCue","Hold. Waiting for a changed view.");
     return;
   }
-  pendingTurn={degrees:turn,expires,yaw:pose?.yaw,evidence};
+  pendingTurn={degrees:turn,expires,yaw:pose?.yaw,evidence,cause};
   scanUntil=performance.now()+Math.max(0,expires-now());
   speakPendingTurn();
 }
 function speakPendingTurn(){
   if(!pendingTurn||pendingTurn.expires<=now()||turnTarget||stopSpeaking)return;
   const time=performance.now();
-  const {degrees, yaw, evidence}=pendingTurn;
+  const {degrees, yaw, evidence, cause}=pendingTurn;
   if(time-movedAt<300||lastSpoken&&time-lastSpoken<950)return;
   if(pose&&(yaw===undefined||Math.abs(headingDelta(pose.yaw,yaw))>4))return;
   if(pose?time-lastCueAt<1800:degrees===lastTurn)return;
-  const cue=Math.abs(degrees)+" degrees "+(degrees<0?"left":"right");
+  const turnText=Math.abs(degrees)+" degrees "+(degrees<0?"left":"right");
+  const cue=corridorPhrases[cause]?corridorPhrases[cause]+" Check "+turnText+".":turnText;
   if(!voice){
     say("scanCue","Stop. "+cue);
     return;
   }
   if(time-stopSpokenAt>2000){
-    const epoch=photoEpoch;
-    stopSpeaking=speak("Stop.",()=>{
-      if(epoch!==photoEpoch)return;
-      stopSpeaking=false;
-      stopSpokenAt=performance.now();
-      setTimeout(speakPendingTurn,0);
-    },()=>{
-      if(epoch!==photoEpoch)return;
-      stopSpeaking=false;
-      pendingTurn=null;
-      say("scanCue","Hold. Stop announcement did not finish.");
-    });
-    if(stopSpeaking)say("scanCue","Stop");
+    announceStop("Stop.",cause);
     return;
   }
   if(speak(cue)){
@@ -100,6 +192,71 @@ function speakPendingTurn(){
     say("scanCue",cue);
     if(pose)turnTarget={yaw:pose.yaw,degrees,columns:evidence?.columns||[]};
   }
+}
+function announceStop(text,cause){
+  const epoch=photoEpoch;
+  stopSpeaking=speak(text,()=>{
+    if(epoch!==photoEpoch)return;
+    stopSpeaking=false;
+    stopSpokenAt=performance.now();
+    setTimeout(speakPendingTurn,0);
+  },()=>{
+    if(epoch!==photoEpoch)return;
+    stopSpeaking=false;
+    pendingTurn=null;
+    say("scanCue","Hold. Stop announcement did not finish.");
+  });
+  if(stopSpeaking){
+    if(corridorHazards.has(cause))lastCorridorHazard=cause;
+    say("scanCue",text);
+  }
+}
+function showCorridor(result,evidence,sent){
+  const context=result.corridor_context;
+  const cause=context?.cause;
+  const explanation=corridorPhrases[cause]||result.reason.replaceAll("_"," ")+".";
+  const range=Number.isFinite(context?.front_mm)?" Nearest reading ahead: "+Math.round(context.front_mm/10)+" cm.":"";
+  const candidate=result.corridor;
+  const side=candidate?.turn_deg?(candidate.turn_deg<0?"left":"right"):null;
+  lastVoiceReport=explanation+(side?" Inspect "+side+".":"");
+  if(voiceMode&&!navigating){
+    showTurn(null);
+    hold("Voice navigation paused. "+explanation);
+    return;
+  }
+  if(!candidate||candidate.expires_ms<=now()){
+    if(fixtureMode){
+      fixtureCandidate=null;
+      if(fixtureArm&&fixtureArm.spokenAt!==null&&!fixtureArm.used){
+        fixtureArm.waitReason=explanation;
+        say("fixtureStatus","Waiting. "+explanation);
+      }
+    }
+    clearCorridorAt=0;
+    showTurn(null);
+    hold(explanation+range);
+    if(!fixtureMode&&corridorHazards.has(cause)&&cause!==lastCorridorHazard&&!turnTarget&&!stopSpeaking){
+      announceStop("Stop. "+explanation,cause);
+    }
+    return;
+  }
+  until=candidate.expires_ms;
+  const turn=candidate.turn_deg;
+  if(turn===0&&cause==="opening_ahead"){
+    if(!clearCorridorAt)clearCorridorAt=performance.now();
+    if(performance.now()-clearCorridorAt>=1500)lastCorridorHazard="";
+  }else clearCorridorAt=0;
+  if(!fixtureMode)showTurn(turn,candidate.expires_ms,evidence,cause);
+  const preview=candidate.motor_preview;
+  const previewMatches=turn<0?preview==="FWD":turn>0&&preview==="REV";
+  if(fixtureCandidate?.motor_preview!==preview)fixtureCandidate=null;
+  if(fixtureArm&&!fixtureArm.used&&turn===0)fixtureArm.waitReason="The engine saw an opening ahead and requested no turn.";
+  if(previewMatches&&mayCueAfterTurn(completedTurn,turn,evidence)){
+    say("motorPreview","Steering decision: "+preview+" · "+(turn<0?"left":"right")+".");
+    if(fixtureMode)applyFixtureDecision(candidate,preview,sent);
+  }else say("motorPreview","Motor preview: idle.");
+  say("action",turn?(turn<0?"Inspect left":"Inspect right"):"Opening detected ahead");
+  say("reason",explanation+range+" Observation only.");
 }
 function onOrientation(event){
   const next=cameraOrientation(event);
@@ -126,6 +283,7 @@ function onOrientation(event){
       movedAt=lastCueAt=performance.now();
       permissionEpoch++;
       showTurn(null);
+      if(corridorMode)say("motorPreview","Motor preview: idle.");
       say("orientation","Turn measured. Checking the new view.");
     }else{
       const sign=Math.sign(turnTarget.degrees);
@@ -244,6 +402,7 @@ function pause(silence=false){
   photoEpoch++;permissionEpoch++;analyzing=false;photo=null;mask();
   if(silence&&voice)speechSynthesis.cancel();
   pendingTurn=null;
+  releaseFixture();
   stopSpeaking=false;
   stopSpokenAt=-Infinity;
   turnTarget=null;
@@ -338,6 +497,11 @@ function lineReceived(line){
   }
   const gap=frontAt?part.now-frontAt:null;
   frontAt=part.now;grid(row.raw_mm);
+  if(fixtureMode){
+    const middle=row.raw_mm.every(value=>!valid(value)||value>=350);
+    const open=left=>row.raw_mm.every((value,i)=>(i%4>=2)!==left||(valid(value)&&value>=1500));
+    fixtureDepth={left:middle&&open(true),right:middle&&open(false)};
+  }
   say("timing","Mounted view • 180° correction"+(gap?" • "+gap+" ms between grids ("+(1000/gap).toFixed(1)+" Hz)":""));
   const floor=latestFloor;
   if(row.raw_mm.some(mm=>valid(mm)&&mm<350)){
@@ -355,7 +519,8 @@ function lineReceived(line){
   const revision=++permissionEpoch;
   const level=pose&&mountPitch!==null?Math.abs(pose.pitch-mountPitch)<=8:mountPitch===null;
   const sample={scan,at_ms:floor.now,timing,front:row,floor:floor.row,
-    yaw_deg:pose?.yaw??0,aligned:$("aligned").checked&&level,baseline_mm:baseline};
+    yaw_deg:pose?.yaw??0,aligned:$("aligned").checked&&level,baseline_mm:baseline,
+    mode:corridorMode?"corridor":"bench",orientation_available:!!pose};
   const sent=performance.now();
   usbBusy=true;
   post("guide",sample).then(result=>{
@@ -370,6 +535,10 @@ function lineReceived(line){
       return ranges.length?Math.min(...ranges):null;
     });
     const evidence=Number.isFinite(result.camera_at_ms)?{cameraAt:result.camera_at_ms,columns}:null;
+    if(corridorMode){
+      showCorridor(result,evidence,sent);
+      return;
+    }
     if(result.action==="HOLD"){
       showTurn(result.scan_turn_deg,result.scan_expires_ms,evidence);
       return hold(result.reason.replaceAll("_"," "));
@@ -399,6 +568,8 @@ async function connectUSB(device){
 }
 function stop(){
   run++;pause(true);
+  voiceControl?.stop();
+  navigating=false;
   const port=usb;usb=null;port?.close();
   if(media)media.getTracks().forEach(t=>t.stop());
   video.srcObject=null;media=null;
@@ -406,6 +577,7 @@ function stop(){
   latestFloor=samples=baseline=null;
   pose=framePose=null;mountPitch=null;lastCueAt=lastSpoken=0;lastTurn=0;
   completedTurn=null;
+  lastCorridorHazard="";clearCorridorAt=0;
   if(backend)scan=scanId();
   for(const k of ["consent","off","aligned"])$(k).checked=false;
   pen.clearRect(0,0,512,384);ctx.clearRect(0,0,512,384);$("blank").hidden=false;
@@ -427,6 +599,7 @@ async function connectCloud(fromTap){
   $("unlock").disabled=true;
   try{
     if(fromTap){
+      say("note","");
       if(typeof window.DeviceOrientationEvent?.requestPermission==="function"){
         window.DeviceOrientationEvent.requestPermission().catch(()=>{});
       }
@@ -439,6 +612,7 @@ async function connectCloud(fromTap){
     }
     sessionStorage.setItem(phoneAccessKey,token);
     $("token").value="";
+    if(voiceMode)$("token").hidden=true;
     if(!navigator.usb)throw Error("Open this page in Android Chrome to connect the ESP32.");
     const devices=await navigator.usb.getDevices();
     let device=devices.find(item=>item.vendorId===usbFilter.vendorId&&item.productId===usbFilter.productId);
@@ -469,6 +643,12 @@ async function connectCloud(fromTap){
     if(!media)throw Error("Tap Connect to retry and allow the rear camera.");
     if(!analyzing){analyzing=true;photoEpoch++;analyze();}
     $("gate").hidden=true;
+    if(voiceMode){
+      const startListening=()=>{if(!document.hidden&&media)voiceControl.start();};
+      // Start listening after the announcement so Chrome cannot hear its own prompt.
+      if(fromTap||!speak("Sarathi ready. Say Sarathi, navigate.",startListening,startListening))
+        startListening();
+    }
   }catch(e){
     $("gate").hidden=false;
     say("note",e.message||"Tap Connect to retry.");
@@ -541,9 +721,79 @@ if(sharedAccess){
   $("token").value=sharedAccess;
 }
 grid();mask();
+if(corridorMode){
+  say("modeLabel","CORRIDOR TEST • OBSERVATION ONLY");
+  $("motorPreview").hidden=false;
+  say("motorPreview","Motor preview: idle.");
+  say("accessHelp","Keep motor power off. Stand still over a flat floor while connecting. The phone sends camera, orientation and range data to the AWS test engine.");
+}
+if(voiceMode){
+  document.body.classList.toggle("voice-app",true);
+  say("unlock","Allow access");
+  $("voiceNavigation").hidden=false;
+  say("modeLabel","VOICE NAVIGATION");
+  say("benchFooter","Corridor observations only. Keep motor power off.");
+  say("accessHelp","Allow Android Chrome to use the camera, microphone, and ESP32. Camera frames go to AWS. Speech recognition may use Chrome’s online speech service.");
+  for(const section of document.querySelectorAll(".diagnostics"))section.setAttribute("inert","");
+  voiceControl=new CaneVoice(message=>{
+    say("listening",message);
+    if(message.startsWith("Microphone permission needed")){
+      $("gate").hidden=false;
+      say("note",message);
+    }
+  },command=>{
+    if(command.kind==="stop"){
+      navigating=false;
+      pendingTurn=turnTarget=null;
+      permissionEpoch++;
+      hold("Voice navigation paused.");
+      speak("Navigation paused.");
+      return;
+    }
+    if(command.kind==="status"){
+      speak(lastVoiceReport);
+      return;
+    }
+    navigating=true;
+    completedTurn=null;
+    lastCorridorHazard="";
+    say("destination",command.target?"Requested destination: "+command.target+". Landmark tracking unavailable.":"Corridor observation active.");
+    speak(command.target?"I heard "+command.target+". I can report openings and obstacles, but I cannot locate that destination yet.":"Corridor observation active.");
+  });
+}
+if(fixtureMode){
+  $("motorFixture").hidden=false;
+  say("modeLabel","STAND TEST • MOTOR ENABLE");
+  say("accessHelp","For a secured stand only. Connect with motor power off and keep the cutoff within reach.");
+  say("benchFooter","This stand test can drive the raised wheel once per request. The AA pack switch is the hardware cutoff.");
+  const enable=$("fixtureEnable");
+  $("testVoice").onclick=()=>{
+    if(fixtureBusy||fixtureArm){
+      say("voiceTestStatus","Cancel the steering request before testing voice.");
+      return;
+    }
+    if(!("speechSynthesis" in window)){
+      say("voiceTestStatus","Speech unavailable. Open the page in Android Chrome.");
+      return;
+    }
+    voice=true;
+    if(speak("Stop. Voice test.",
+      ()=>say("voiceTestStatus","Android reports that the phrase finished. The wheel was not commanded."),
+      ()=>say("voiceTestStatus","Speech failed. Check media volume and Android text-to-speech."))){
+      say("voiceTestStatus","Playing the voice test.");
+    }else say("voiceTestStatus","Speech is busy. Try again when it finishes.");
+  };
+  enable.onclick=()=>{
+    if(fixtureArm||fixtureBusy)releaseFixture("Pulse cancelled. Verify the wheel is idle.");
+    else armFixture();
+  };
+  window.addEventListener("blur",()=>releaseFixture());
+}
 if(autoMode){
-  $("gate").hidden=false;
-  if(!sharedAccess&&sessionStorage.getItem(phoneAccessKey))connectCloud(false);
+  if(sharedAccess||sessionStorage.getItem(phoneAccessKey)){
+    $("gate").hidden=true;
+    connectCloud(false);
+  }else $("gate").hidden=false;
 }else{
   $("accessHelp").hidden=true;
   unlock();

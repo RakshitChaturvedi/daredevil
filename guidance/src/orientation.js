@@ -24,7 +24,7 @@ function turnReached(progress,goal){
 function mayCueAfterTurn(completed,degrees,evidence){
   if(!completed)return true;
   if(!evidence||evidence.cameraAt<=completed.finishedAt)return false;
-  if(degrees!==completed.degrees)return true;
+  if(Math.sign(degrees)!==Math.sign(completed.degrees))return true;
   // Two comparable columns must change materially before repeating a turn.
   // A dropped return alone is not evidence that an obstacle moved.
   return evidence.columns.filter((range,i)=>{

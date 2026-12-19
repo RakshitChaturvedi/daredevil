@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sarathi · Camera bench</title>
+<title>Sarathi</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eef4f2;color:#163338;font:15px/1.45 system-ui,sans-serif}
 header,main,footer{width:min(100% - 28px,980px);margin:auto}
@@ -32,9 +32,19 @@ label{display:flex;gap:9px;align-items:start;font-size:13px}input[type=checkbox]
 footer{padding:16px 0 32px}#stop{background:#ffe5df;color:#8e311f}
 [hidden]{display:none!important}#note{color:#943c20}
 body.cloud .manual{display:none!important}
+body.voice-app main{grid-template-columns:1fr;max-width:520px}
+body.voice-app header,body.voice-app footer{max-width:520px}
+body.voice-app #backend,body.voice-app #motorPreview,body.voice-app #motorFixture{display:none!important}
+body.voice-app #cue{padding:22px;gap:11px}
+body.voice-app #action{font-size:36px}
+body.voice-app #voiceNavigation{border-top:1px solid #486469;padding-top:12px}
+body.voice-app #listening{color:#a1edda;font-size:15px}
+body.voice-app #destination{margin-top:6px}
+body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:1px;
+  overflow:hidden;opacity:0;pointer-events:none;padding:0;border:0}
 @media(max-width:740px){main{grid-template-columns:1fr;gap:12px}section{padding:14px}button{font-size:14px}header strong{font-size:20px}header{padding:12px 0}}
 </style>
-<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/phone.js" defer></script>
+<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>
 </head>
 <body>
 <header><strong><b>➤</b>Sarathi</strong><small id="backend">Camera bench</small></header>
@@ -46,13 +56,25 @@ body.cloud .manual{display:none!important}
 <p id="note" role="alert"></p>
 </section>
 <section id="cue" aria-live="polite">
-<div class="row"><strong>STATIONARY TEST • NO DRIVE</strong><button class="manual" id="stop">Stop all</button></div>
+<div class="row"><strong id="modeLabel">STATIONARY TEST • NO DRIVE</strong><button class="manual" id="stop">Stop all</button></div>
 <h1 id="action">Hold</h1><p id="reason">Waiting for the camera and USB sensors.</p>
 <div class="controls manual"><button id="voice">Enable voice</button></div>
 <p id="scanCue" aria-live="polite">Voice cues are for turning the cane in place.</p>
 <p id="orientation">Waiting for phone orientation.</p>
+<div id="voiceNavigation" hidden>
+<p id="listening" role="status">Microphone off.</p>
+<p id="destination">Say “Sarathi, navigate to the peach wall,” “Sarathi, status,” or “Sarathi, stop.”</p>
+</div>
+<p id="motorPreview" hidden></p>
+<div id="motorFixture" hidden>
+<p>Stand only. Secure the raised wheel, keep everyone clear and stay within reach of the AA pack cutoff.</p>
+<button id="testVoice" type="button" aria-describedby="voiceTestStatus">Test voice</button>
+<p id="voiceTestStatus" role="status">Test voice plays one phrase without moving the wheel.</p>
+<button id="fixtureEnable" type="button" aria-describedby="fixtureStatus">Run one stand pulse</button>
+<p id="fixtureStatus" role="status">Motor idle.</p>
+</div>
 </section>
-<section>
+<section class="diagnostics">
 <div class="row"><h2>Rear camera</h2><small id="visionState">Off</small></div>
 <div class="preview">
 <video playsinline muted id="video"></video><canvas width="512" height="384" id="frame"></canvas>
@@ -65,7 +87,7 @@ body.cloud .manual{display:none!important}
 <div class="controls manual"><button id="analyze" class="main" disabled>Start analysis</button><button id="fixture" disabled>Try box test</button></div>
 <p id="hint"></p>
 </section>
-<section>
+<section class="diagnostics">
 <div class="row"><h2>USB sensors</h2><small id="usbState">Offline</small></div>
 <div class="controls manual"><button id="connect" class="main" disabled>Connect ESP32</button><button id="init" disabled>Initialize sensors</button></div>
 <p id="usbInfo">Use a USB-C data cable on the ESP32-S3 native USB port. Keep the motor battery off.</p>
@@ -80,5 +102,5 @@ body.cloud .manual{display:none!important}
 <label class="manual"><input id="aligned" type="checkbox"><span>I verified that camera and sensor columns line up from the handle.</span></label>
 </section>
 </main>
-<footer>Bench observations only. The camera can veto a direction. It cannot measure the floor or fill missing depth readings. No motor commands are available.</footer>
+<footer id="benchFooter">Bench observations only. USB connects the sensors. The app cannot read the AA pack switch. Keep the pack switched off during this test.</footer>
 </body></html>

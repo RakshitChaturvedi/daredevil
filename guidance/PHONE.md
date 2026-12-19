@@ -56,6 +56,26 @@ For a manual turn test, tap **Enable voice** and listen for the confirmation. Wi
 - The current plain-text stream has USB receipt times only. Direction stays disabled. Schema 2 adds boot identity, ordering and device ticks for pairing. USB buffering can still affect freshness. The phone uses a single stationary heading and cannot measure a 360° sweep.
 - An incomplete 4 × 4 grid, very close return, bad floor, failed calibration, expired frame or missing connection blocks a cue. Camera evidence can veto a column. It cannot supply missing depth. The dashboard displays observations only. Use the [replay viewer](README.md) to exercise simulated openings.
 
+## Corridor observation mode
+
+Open the deployed page with `?mode=corridor` before any access-token fragment. Keep motor power disconnected and use a sighted observer in a clear, level corridor. Connect while stationary and verify the saved floor baseline, forward-grid orientation, camera view and **Phone orientation active**. Begin with the corridor ahead, then rotate the cane in place. A sighted observer can reposition the cane between stops to collect another view.
+
+The display reports **Opening detected ahead**, **Inspect left**, **Inspect right**, or **Hold**. It checks both adjacent depth columns and their camera vetoes, and requires agreement across separate camera frames. The starting clear heading can be reused for a small heading correction. The phone tracks completed turns. It cannot measure sideways position or establish a safe walking route. A demonstrated opening is an observation only. Keep using a conventional mobility aid.
+
+Test the empty corridor first. Then place a visible chair on the left, on the right and across the centre. Pause between placements and step out of the camera view. Unknown depth in a candidate lane, stale camera frames, an uncertain floor and camera tilt can produce **Hold**. Record the display and any turn readings before moving the test rig.
+
+The motor preview shows the polarity that corresponds to a fresh, observed turn. **FWD** means left and **REV** means right for the operator's reported mounting direction. It returns to idle when the result expires or the turn is measured. This field never sends a USB motor command. The phone can measure the cane heading, while the existing motor firmware reports commanded output pins and has no wheel or travel feedback.
+
+### Voice-only corridor controls
+
+Open the main Sarathi link in Android Chrome. A link with its access fragment starts the app automatically. Tap **Allow access** only if Chrome needs USB, audio or microphone permission. Speech recognition may use Chrome's online speech service. After connecting, say **Sarathi, navigate**, **Sarathi, status**, or **Sarathi, stop**. A destination phrase such as **Sarathi, navigate to the peach wall** records the requested landmark in the current page. The engine reports local obstacles and openings. It cannot locate the landmark or confirm arrival, and voice commands never arm the motor.
+
+## Powered stand integration
+
+Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.
+
+With the fixture attended and power on, tap **Run one stand pulse**. After the spoken Stop finishes, the app waits for a new decision and checks the selected side and floor again. A request expires after 4.5 seconds and sends at most one USB pulse. Tap **Cancel pulse** or leave the page to cancel the request. The web page sends Stop after at most 150 ms of acknowledged drive. The firmware independently limits a pulse to 800 ms if the phone disconnects. Switch the pack off if idle cannot be verified. An output acknowledgement reports the control pins. Observe the wheel to verify motion. This mode is for the stand and must not be used while a person is walking.
+
 ## Optional AWS phone deployment
 
 **For a later authorized test only.** Deployment creates billable resources. Camera analysis sends images to AWS. The default [CloudFormation template](template.yaml) has no public endpoint on a fresh deployment. A nonempty `PhoneTokenHash` adds a public HTTPS page and an [API Gateway HTTP API](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html). Lambda checks the bearer token for every data request. Use a dedicated short-lived test stack. Anyone with the token can generate charges. Route throttles are not a spending cap.

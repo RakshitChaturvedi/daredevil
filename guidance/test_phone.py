@@ -106,6 +106,22 @@ class Phone(unittest.TestCase):
         self.photo()
         self.assertEqual(self.read()["reason"],"confirming")
 
+    def test_corridor_phone_mode_never_releases_forward(self):
+        self.photo(reference=True)
+        self.t += 300
+        self.photo((40, 112, 228, 297))
+        for expected in ("corridor_confirming", "side_observed"):
+            packet, _ = inputs(0, self.t, [2100, 2100, 850, 800])
+            packet.update(scan=SCAN, timing="arrival", mode="corridor", orientation_available=True)
+            result = self.post("guide", **packet)
+            self.assertEqual(result["action"], "HOLD")
+            self.assertEqual(result["reason"], expected)
+            if expected == "side_observed":
+                self.assertEqual(result["corridor"]["turn_deg"], 15)
+                self.assertIsNone(result["turn_deg"])
+            self.t += 350
+            self.photo((40, 112, 228, 297))
+
     def test_stationary_turn_with_plain_text_and_incomplete_depth(self):
         self.photo(reference=True)
         self.t+=200

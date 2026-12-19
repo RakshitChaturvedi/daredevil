@@ -103,6 +103,8 @@ def guide(event, context):
                           ExpressionAttributeValues=values)
         if result["action"] != "HOLD" and clock() >= result["expires_ms"]:
             return hold("expired")
+        if result.get("corridor") and clock() >= result["corridor"]["expires_ms"]:
+            return hold("expired")
         return result
     except Exception:
         return hold("unavailable")

@@ -52,6 +52,7 @@ class BenchUSB {
           buffer=buffer.slice(cut+1);
           if(discard){discard=false;continue;}
           if(this.check && line==="IO4=0 IO5=0 running=0")this.check();
+          this.motorStatus?.(line);
           if(line)this.onLine(line);
         }
         if(buffer.length>4096){buffer="";discard=true;this.onLine("invalid");}
@@ -76,6 +77,47 @@ class BenchUSB {
   async close() {
     this.live=false;
     if(this.device?.opened)await this.device.close().catch(()=>{});
+  }
+  async fixturePulse(direction, allowed) {
+    if(!this.live||this.check||this.motorStatus||!["FWD","REV"].includes(direction)||!allowed())
+      throw Error("Fixture drive is unavailable.");
+    const idle="IO4=0 IO5=0 running=0";
+    const active=direction==="FWD"?"IO4=1 IO5=0 running=1":"IO4=0 IO5=1 running=1";
+    const write=async line=>{
+      const result=await this.device.transferOut(this.out,new TextEncoder().encode(line+"\n"));
+      if(result.status!=="ok")throw Error("USB drive command failed.");
+    };
+    const exchange=async (line, expected, ms)=>{
+      let timeout;
+      const observation=new Promise(resolve=>{
+        this.motorStatus=text=>{if(text===expected)resolve(true);};
+        timeout=setTimeout(()=>resolve(false),ms);
+      });
+      try {
+        await write(line);
+        if(!await observation)throw Error("Expected motor status was not received.");
+      }finally{
+        clearTimeout(timeout);
+        this.motorStatus=null;
+      }
+    };
+    let requested=false;
+    try {
+      await exchange("?",idle,450);
+      if(!allowed())throw Error("Steering request expired before drive.");
+      requested=true;
+      await exchange(direction,active,300);
+      const started=performance.now();
+      while(allowed()&&performance.now()-started<150)
+        await new Promise(resolve=>setTimeout(resolve,15));
+    }finally{
+      if(requested){
+        // Sensor streaming can resume immediately after STOP. Wait for idle
+        // status and rely on the firmware pulse limit if the link disappears.
+        try{await exchange("STOP",idle,500);}
+        catch{throw Error("Could not verify idle. Switch the motor pack off.");}
+      }
+    }
   }
 }
 

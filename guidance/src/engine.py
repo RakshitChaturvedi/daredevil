@@ -27,7 +27,7 @@ def hold(reason):
                 expires_ms=0, lanes_mm=[None] * 3, observations=[])
 
 
-def inspect(s, camera, now):
+def inspect(s, camera, now, *, allow_missing=False):
     """Check a synchronized sample. Raw records have the firmware's schema 2 layout."""
     at, yaw = s.get("at_ms"), s.get("yaw_deg")
     if type(at) is not int or not 0 <= now - at < SENSOR_AGE:
@@ -52,9 +52,10 @@ def inspect(s, camera, now):
         return "possible_drop" if ground > base else "possible_step"
     grid = front.get("raw_mm")
     if (front.get("shape") != [4, 4] or front.get("order") != "serial_row_major"
-            or not isinstance(grid, list) or len(grid) != 16 or not all(map(mm, grid))):
+            or not isinstance(grid, list) or len(grid) != 16
+            or not all(mm(value) or (allow_missing and value is None) for value in grid)):
         return "grid_unknown"
-    if min(grid) < 350:
+    if any(value is not None and value < 350 for value in grid):
         return "too_close"
     if not isinstance(camera, dict) or type(camera.get("at_ms")) is not int:
         return "vision_unknown"
@@ -71,6 +72,8 @@ def inspect(s, camera, now):
 
 def decide(sample, camera, history, now):
     """Return a cue and bounded history for one stationary scan session."""
+    if sample.get("corridor"):
+        return observe_corridor(sample, camera, history, now)
     problem = inspect(sample, camera, now)
     if problem:
         cue = hold(problem)
@@ -143,6 +146,100 @@ def decide(sample, camera, history, now):
             visible, _, _, _, angle = max(options)
             point(angle, "side_opening" if visible else "rescan")
     return cues, recent
+
+
+def observe_corridor(sample, camera, history, now):
+    """Identify currently observed openings. Keep all phone corridor runs on HOLD."""
+    if sample.get("orientation_available") is not True:
+        return hold("orientation_unknown"), []
+    problem = inspect(sample, camera, now, allow_missing=True)
+    if problem not in (None, "arrival_only"):
+        cue = hold(problem)
+        if problem in ("possible_drop", "possible_step", "floor_unknown", "too_close", "unlocated_hazard"):
+            cue["corridor_context"] = {"cause": problem}
+        return cue, []
+
+    grid = sample["front"]["raw_mm"]
+    columns = [min(grid[i::4]) if all(map(mm, grid[i::4])) else None for i in range(4)]
+    blocked = camera["blocked"]
+    lanes = [min(columns[i:i+2])
+             if not any(blocked[i:i+2]) and all(map(mm, columns[i:i+2])) else None
+             for i in range(3)]
+    at, yaw = sample["at_ms"], sample["yaw_deg"]
+    previous = history[-1] if history and history[-1].get("mode") == "corridor" else {}
+    heading_goal = previous.get("goal")
+    if not heading(heading_goal) or at - previous.get("goal_at", 0) > SWEEP_AGE:
+        heading_goal = yaw
+        goal_at = at
+    else:
+        goal_at = previous["goal_at"]
+
+    front_ranges = [value for i, value in enumerate(grid) if i % 4 in (1, 2) and mm(value)]
+    nearest = min(front_ranges, default=None)
+    ahead_has_obstacle = any(blocked[1:3]) or (nearest is not None and nearest < OPEN)
+    choices = [i for i, distance in enumerate(lanes) if (distance or 0) >= OPEN]
+    cue = hold("corridor_blocked" if ahead_has_obstacle else "corridor_depth_unknown")
+    cue["lanes_mm"] = lanes
+    cause = corridor_obstacle(camera) if any(blocked[1:3]) else "range_ahead"
+    cue["corridor_context"] = {"cause": cause if ahead_has_obstacle else "depth_unknown",
+                               "front_mm": nearest}
+    if not choices or (1 not in choices and not ahead_has_obstacle):
+        return cue, []
+
+    bearings = [(yaw + (i-1)*COLUMN) % 360 for i in range(3)]
+    if 1 in choices and abs(delta(heading_goal, yaw)) <= 10:
+        index = 1
+    else:
+        index = min(choices, key=lambda i: (abs(delta(bearings[i], heading_goal)), abs(i-1), -lanes[i]))
+    selected = bearings[index]
+    # Make small corrections within the visible centre lane toward the saved heading.
+    if index == 1 and abs(delta(heading_goal, yaw)) <= 10:
+        selected = heading_goal
+    turn = round(delta(selected, yaw))
+    if abs(turn) < 5:
+        turn = 0
+    presented = {"mode": "corridor", "at": at, "camera_at": camera["at_ms"],
+                 "yaw": yaw, "lane": index, "turn": turn, "confirmed": False,
+                 "goal": heading_goal, "goal_at": goal_at}
+    consistent = (
+        previous.get("lane") == index
+        and abs(delta(yaw, previous["yaw"])) <= 4
+        and abs(turn - previous["turn"]) <= 3
+        and 0 < at - previous["at"] <= 1500
+        and camera["at_ms"] >= previous["camera_at"]
+    )
+    if not consistent or (camera["at_ms"] == previous["camera_at"] and not previous["confirmed"]):
+        cue["reason"] = "corridor_confirming"
+        return cue, [presented]
+    presented["confirmed"] = True
+    if index == 1 and turn == 0:
+        presented["goal_at"] = at
+    cue.update(reason="ahead_observed" if turn == 0 else "side_observed",
+               corridor={"turn_deg": turn, "bearing_deg": selected,
+                         "expires_ms": min(at + SENSOR_AGE, camera["at_ms"] + CAMERA_AGE)},
+               camera_at_ms=camera["at_ms"])
+    if turn:
+        # Physical polarity measured on the bench. This is a preview, never a
+        # timed motor command. Turning the steering wheel and turning the cane
+        # are different measurements.
+        cue["corridor"]["motor_preview"] = "FWD" if turn < 0 else "REV"
+    if not ahead_has_obstacle:
+        cue["corridor_context"]["cause"] = "heading_correction" if turn else "opening_ahead"
+    return cue, [presented]
+
+
+def corridor_obstacle(camera):
+    # Rekognition can assign several overlapping labels to one subject.
+    # Report presence in the central view without estimating people counts.
+    names = {item["name"].casefold() for item in camera.get("objects", [])
+             if item["left"] < .75 and item["right"] > .25}
+    if names & {"person", "human", "man", "woman", "adult", "child", "boy", "girl"}:
+        return "person_ahead"
+    if "chair" in names:
+        return "chair_ahead"
+    if names & {"table", "desk"}:
+        return "table_ahead"
+    return "object_ahead"
 
 
 def manual_scan_turn(sample, camera, now):

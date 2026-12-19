@@ -3,6 +3,41 @@ const assert=require('node:assert/strict');
 const {Records,BenchUSB}=require('./src/usb.js');
 const {cameraOrientation,headingDelta,turnReached,mayCueAfterTurn}=require('./src/orientation.js');
 
+test("fixture uses the selected direction once and verifies STOP",async()=>{
+  const port=new BenchUSB(()=>{},()=>{});
+  let allowed=true;
+  const lines=[];
+  port.live=true;
+  port.device={transferOut:async(_,bytes)=>{
+    const command=Buffer.from(bytes).toString().trim();
+    lines.push(command);
+    if(command==="REV"){
+      port.motorStatus("IO4=0 IO5=1 running=1");
+      allowed=false;
+    }else port.motorStatus("IO4=0 IO5=0 running=0");
+    return {status:"ok"};
+  }};
+  await port.fixturePulse("REV",()=>allowed);
+  assert.deepEqual(lines,["?","REV","STOP"]);
+  await assert.rejects(port.fixturePulse("FWD",()=>allowed));
+  assert.deepEqual(lines,["?","REV","STOP"]);
+});
+
+test("losing authorization during the idle check sends no drive",async()=>{
+  const port=new BenchUSB(()=>{},()=>{});
+  const lines=[];
+  let allowed=true;
+  port.live=true;
+  port.device={transferOut:async(_,bytes)=>{
+    lines.push(Buffer.from(bytes).toString().trim());
+    allowed=false;
+    port.motorStatus("IO4=0 IO5=0 running=0");
+    return {status:"ok"};
+  }};
+  await assert.rejects(port.fixturePulse("FWD",()=>allowed),/expired/);
+  assert.deepEqual(lines,["?"]);
+});
+
 test('completed scan requires a new image and substantial evidence to repeat',()=>{
   const done={degrees:15,finishedAt:1000,columns:[650,710,1800,1900]};
   assert.equal(mayCueAfterTurn(done,15,null),false);

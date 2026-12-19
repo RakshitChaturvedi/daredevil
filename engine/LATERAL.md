@@ -30,6 +30,8 @@ The cane stays fixed. These tests verify commands and wheel rotation direction. 
 
 The new angle gate is exercised in `steering_tests/check.cpp`. It has no wiring adapter to the board. The N20 speed rating is insufficient to measure steering angle. A powered angle test needs actual feedback on the steering output, a measured home position, a physical stop circuit and a verified fault input. Use a guarded stand and an independent motor cutoff before arming.
 
+On 2026-12-19, the raised-wheel test showed `FWD` spinning counterclockwise and `REV` spinning clockwise from the operator's viewing side. The operator reported that clockwise pushes the cane tip right and counterclockwise pushes it left. For this measured orientation, the reported map is `FWD` left and `REV` right. Recheck after rewiring or reversing the wheel mount. The phone measures the rotation of the cane itself.
+
 ## One-shot motor check
 
 The separate PlatformIO target `motor_pulse` is for a guarded stand only. It uses GPIO4 and GPIO5 for the driver and leaves GPIO7 and GPIO10 untouched. The current startup test requests one 200 ms pulse at full duty per boot. The AA pack switch is the independent physical cutoff and must be within reach. A supervised worker clears PWM at expiry. The test can show whether the wheel moves under this command. It has no rotation counter.

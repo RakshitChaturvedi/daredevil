@@ -12,13 +12,13 @@ import service
 from engine import heading, hold
 
 ASSETS = {"/": "phone.html", "/usb.js": "usb.js", "/orientation.js": "orientation.js",
-          "/phone.js": "phone.js"}
+          "/voice_commands.js": "voice_commands.js", "/phone.js": "phone.js"}
 LIMIT = 450_000
 HEADERS = {
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
-    "permissions-policy": "camera=(self), usb=(self), microphone=()",
+    "permissions-policy": "camera=(self), usb=(self), microphone=(self)",
     "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; "
                                "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
 }
@@ -70,6 +70,8 @@ def dispatch(method, path, headers, data, backend, token_hash):
         # Firmware sends raw serial order. Camera and guidance use the handle view.
         sample = dict(**common, aligned=body.get("aligned") is True,
                       arrival_only=body.get("timing") != "device",
+                      corridor=body.get("mode") == "corridor",
+                      orientation_available=body.get("orientation_available") is True,
                       manual_scan=True,
                       baseline_mm=body.get("baseline_mm"), floor=body.get("floor"),
                       front={**front, "raw_mm": front["raw_mm"][::-1]})
