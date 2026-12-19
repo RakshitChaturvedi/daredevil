@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sarathi · Indoor guidance</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152d37;--dim:#536972;--line:#d7e1e0;--teal:#006f61;--mint:#70efcf;--navy:#102d37}
+body{margin:0;color:var(--ink);background:#f3f6f5;font:15px/1.45 "Segoe UI",sans-serif}
+header{border-bottom:1px solid var(--line);background:white}
+.wrap{width:min(1280px,94%);margin:auto}
+header div,.row,.top,.floor{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header .wrap{height:68px}header strong{font-size:22px;letter-spacing:-.8px}
+header span{padding-left:15px;border-left:1px solid var(--line);color:var(--dim)}
+.badge{background:#edf4f2;color:#285850;border-radius:30px;padding:6px 13px;font-size:13px;font-weight:600}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,32px);letter-spacing:-1px;font-weight:650}
+.top{padding:24px 0 20px}
+p,.muted{color:var(--dim);font-size:14px}
+main{display:grid;grid-template-columns:minmax(215px,.79fr) minmax(385px,1.65fr) minmax(290px,1.07fr);gap:18px}
+section,aside{border:1px solid var(--line);border-radius:18px;background:white;padding:22px}
+h2{font-size:17px;font-weight:650;letter-spacing:-.3px}
+.small{font-size:11px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}
+#scenes{display:grid;gap:6px;margin:16px -10px}
+button{font:inherit;cursor:pointer;color:inherit;background:none;border:0;text-align:left;border-radius:9px;padding:11px;display:flex;align-items:center;gap:12px;font-weight:500;font-size:14px}
+button span{font:12px Consolas,monospace;color:var(--dim)}
+button:hover{background:#eff5f4}button[aria-pressed=true]{color:var(--teal);font-weight:650;background:#d9f5eb}
+button[aria-pressed=true] span{color:var(--teal)}
+button:focus-visible,input:focus-visible{outline:3px solid #119d86}
+aside p{border-top:1px solid var(--line);padding-top:16px;font-size:13px}
+#scope{background:var(--navy);color:white;border:0;padding:24px 27px;display:flex;flex-direction:column}
+#scope p,#scope .muted{color:#b9d0d5}
+#action{color:var(--mint);font-weight:650;font-size:34px;letter-spacing:-1px;line-height:1.15;margin:7px 0}
+#explain{min-height:42px}
+#radar{width:100%;max-height:340px;flex:1;min-height:268px;display:block;margin:auto}
+#lanes{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;text-align:center;margin:8px 0 0}
+#lanes div{padding:9px 0;border-radius:10px;background:#1b3c46}
+#lanes b{display:block;font-weight:600;font-size:16px}
+#inputs{display:flex;flex-direction:column;gap:14px}
+#inputs section{padding:17px 20px}
+#inputs .muted{font-size:12px}
+#camera{margin:13px 0 7px;display:block;width:100%;height:108px;background:#edf2f0;border-radius:9px}
+#cameraText{font-size:13px}
+#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:12px 0 8px}
+#grid span{font:600 14px/34px Consolas,monospace;background:#dff5ed;color:#115f54;border-radius:6px;text-align:center}
+#grid .near{background:#ffdebb;color:#8a400a}
+.floor{margin-top:8px}
+.floor strong{font-size:22px}.floor span{font-size:13px;color:var(--dim)}
+footer{padding:18px 0 26px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+footer p{font-size:13px}
+#yaw{accent-color:var(--teal);width:140px}#start{font-size:14px;font-weight:600}
+output{font-variant-numeric:tabular-nums;min-width:38px}
+@media(min-width:1031px) and (max-height:810px){
+header .wrap{height:52px}.top{padding:12px 0}h1{font-size:25px}
+section,aside,#scope{padding:16px 19px}
+#scenes{gap:4px;margin:10px -8px}button{padding:8px}
+#inputs{gap:10px}#inputs section{padding:12px 16px}
+#camera{height:88px;margin:9px 0 5px}
+#grid{margin:8px 0 6px}#grid span{line-height:29px}
+#radar{min-height:210px;max-height:270px}
+#action{font-size:30px}#lanes div{padding:6px 0}
+footer{padding:12px 0}
+}
+@media(max-width:1030px){
+main{grid-template-columns:1fr 1fr}
+aside{grid-column:1/-1;padding:14px 20px}
+#scenes{grid-template-columns:repeat(3,1fr);margin:9px 0 0}
+button{padding:7px}
+aside p{display:none}
+}
+@media(max-width:700px){
+main{display:flex;flex-direction:column;gap:12px}
+#scenes{grid-template-columns:repeat(2,1fr)}
+button{font-size:13px;gap:6px}
+.top{align-items:start;flex-direction:column;padding:18px 0}
+header span{display:none}
+#scope{padding:20px}
+#action{font-size:30px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#006f61"/><path d="M7 23L16 5L25 23L16 19Z" fill="#a3f7d8"/><path d="M16 5V19L7 23Z" fill="white"/></svg><strong>Sarathi</strong><span>Indoor guidance</span></div>
+<div id="backend" class="badge">Simulated inputs</div></div></header>
+<div class="wrap">
+<div class="top"><h1>Clear path explorer</h1>
+<label id="start" class="row">Starting bearing <input id="yaw" type="range" min="0" max="359" value="0"><output id="angle">0°</output></label></div>
+<main>
+<aside><h2>Test scenes</h2><div id="scenes"></div>
+<p>Each scene replays two sensor pairs and camera results. Change the starting bearing to rotate the whole scene.</p></aside>
+<section id="scope" aria-label="Guidance result">
+<div class="row small muted"><span>Simulated cue</span><span id="bearing"></span></div>
+<div role="status"><div id="action">Hold</div><p id="explain">Waiting for the replay.</p></div>
+<button id="previewTurn" hidden>Preview spoken stop</button>
+<p id="turnState" role="status"></p>
+<svg id="radar" viewBox="-185 -173 370 346" role="img" aria-label="Bearing relative to the starting reference"></svg>
+<div id="lanes"></div>
+</section>
+<div id="inputs">
+<section><div class="row"><h2>Phone camera</h2><span id="age" class="muted"></span></div>
+<svg id="camera" viewBox="0 0 300 108" preserveAspectRatio="none" role="img" aria-label="Simulated camera detections"></svg>
+<p id="cameraText"></p></section>
+<section><div class="row"><h2>Forward depth</h2><span class="muted">VL53L5CX · cm</span></div>
+<div id="grid"></div><p class="muted">Closest return in each column sets clearance.</p></section>
+<section><div class="row"><h2>Floor distance</h2><span class="muted">VL53L0X</span></div><div class="floor"><strong id="floor"></strong><span id="base"></span></div></section>
+</div>
+</main>
+<footer><p>Simulation only. No motor output. A turn requires a fresh view before forward movement.</p><p id="timing"></p></footer>
+</div>
+<script>
+const el = id => document.getElementById(id);
+const reasons = {
+  ahead: "The middle two columns stayed clear across two aligned views.",
+  side_opening: "An opening is visible to one side. Turn the cane and check the new view.",
+  rescan: "An earlier view in the sweep showed an opening. Face it and check again.",
+  route_correction: "Return toward the saved heading through the visible opening.",
+  route_needs_rescan: "The saved heading needs a fresh view with a clear opening.",
+  blocked: "No pair of adjacent columns is clear in both depth and camera data.",
+  possible_drop: "The floor is farther than expected. There may be a drop.",
+  possible_step: "The floor is closer than expected. There may be a step or obstruction.",
+  poor_image: "The camera image is too dark to assess.",
+  stale_vision: "The last camera result is too old to use."
+};
+const mint = "#70efcf", amber = "#ffc083", muted = "#b9d0d5";
+function radar(yaw,cue) {
+  let svg = "";
+  const circle = (r,color) => '<circle r="'+r+'" fill="none" stroke="'+color+'"/>';
+  const ray = (angle,start,end,color,w) => '<path transform="rotate('+angle+')" d="M0 -'+start+'V-'+end+'" stroke="'+color+'" stroke-width="'+w+'"/>';
+  for(const r of [42,84,126]) svg += circle(r,"#33535d");
+  for(let i=0;i<360;i+=5) svg+=ray(i,130,i%30?134:139,i%30?"#517079":muted,1.2);
+  for(const [x,y,t] of [[0,-150,0],[160,4,90],[0,163,180],[-160,4,270]]) {
+    svg+='<text x="'+x+'" y="'+y+'" text-anchor="middle" fill="'+muted+'" font-size="12">'+t+'°</text>';
+  }
+  for(const view of cue.observations) {
+    if(view.yaw===yaw) continue;
+    svg+='<path transform="rotate('+view.yaw+')" d="M-63 -109.12 A126 126 0 0 1 63 -109.12" fill="none" stroke="#65808a" stroke-width="8"/>';
+    for(let i=0;i<3;i++) if(view.lanes[i]>=1500) svg+=ray(view.yaw+15*(i-1),111,129,mint,8);
+  }
+  svg+='<g transform="rotate('+yaw+')"><path d="M0 0L-63 -109.12A126 126 0 0 1 63 -109.12Z" fill="#2c565e" stroke="#83b7bb"/><path d="M0 0V-126" stroke="white" stroke-dasharray="3 4"/></g>';
+  if(cue.bearing_deg!==null) {
+    svg+=ray(cue.bearing_deg,8,102,mint,5);
+    svg+='<path transform="rotate('+cue.bearing_deg+')" d="M0 -121L-12 -96L0 -101L12 -96Z" fill="'+mint+'"/>';
+  } else {
+    svg+=circle(20,amber);
+    svg+='<rect x="-7" y="-7" width="14" height="14" rx="2" fill="'+amber+'"/>';
+  }
+  if(cue.action!=="HOLD") svg+='<circle r="8" stroke="white" stroke-width="3" fill="#102d37"/>';
+  el("radar").innerHTML=svg;
+}
+
+function render(d) {
+  const c=d.cue, hold=c.action==="HOLD";
+  el("backend").textContent=d.backend+" · Simulated inputs";
+  el("bearing").textContent=hold?"No bearing":"Bearing "+c.bearing_deg+"°";
+  el("action").style.color=hold?amber:mint;
+  el("action").textContent=hold?"Hold":c.action==="FORWARD"?"Forward":"Point "+Math.abs(c.turn_deg)+"° "+(c.turn_deg<0?"left":"right");
+  el("explain").textContent=reasons[c.reason]||"Waiting for valid observations.";
+  const canPreview=c.action==="POINT"&&Math.abs(c.turn_deg)<=30&&"speechSynthesis" in window;
+  el("previewTurn").hidden=!canPreview;
+  el("turnState").textContent="";
+  el("previewTurn").onclick=()=>{
+    const run=request;
+    if(speechSynthesis.speaking||speechSynthesis.pending)return;
+    const stop=new SpeechSynthesisUtterance("Stop.");
+    el("previewTurn").disabled=true;
+    el("turnState").textContent="Waiting for the spoken Stop.";
+    stop.onend=()=>{
+      el("previewTurn").disabled=false;
+      if(run!==request)return;
+      const side=c.turn_deg<0?"left":"right";
+      el("turnState").textContent="Simulated wheel target "+Math.abs(c.turn_deg)+"° "+side+".";
+    };
+    stop.onerror=()=>{
+      el("previewTurn").disabled=false;
+      if(run===request)el("turnState").textContent="Hold. Stop announcement did not finish.";
+    };
+    speechSynthesis.speak(stop);
+  };
+  radar(d.yaw,c);
+  el("lanes").innerHTML=c.lanes_mm.map((mm,i)=>{
+    const tone=mm>=1500?mint:amber;
+    const value=mm===null?(c.observations.length?"Camera veto":"Unknown"):(mm/1000).toFixed(2)+" m";
+    return '<div><span class="muted">'+["Left","Ahead","Right"][i]+'</span><b style="color:'+tone+'">'+value+'</b></div>';
+  }).join("");
+  el("grid").innerHTML=d.grid.map(mm=>'<span class="'+(mm<1500?"near":"")+'">'+Math.round(mm/10)+'</span>').join("");
+  el("floor").textContent=d.floor_mm/10+" cm";
+  el("floor").style.color=Math.abs(d.floor_mm-d.baseline_mm)>=150?"#ac4600":"#006f61";
+  el("base").textContent="Baseline  "+d.baseline_mm/10+" cm";
+  el("timing").textContent="Decision "+d.compute_us+" µs  ·  Replay "+d.elapsed_ms+" ms";
+  el("age").textContent=d.camera_age_ms+" ms old";
+  let frame='<rect width="300" height="108" fill="#dce8e9"/><path d="M0 108L108 65H192L300 108" fill="#bacdce"/><path d="M0 0L108 26H192L300 0M0 108L108 65V26M300 108L192 65V26M108 65H192M63 108L125 65M237 108L175 65M37 93H263M78 77H222" fill="none" stroke="#8aa9ad"/>';
+  for(const obj of d.camera.objects){
+    frame+='<rect x="'+obj.left*300+'" y="24" width="'+(obj.right-obj.left)*300+'" height="74" fill="#ffdcaf" fill-opacity=".64" stroke="#ad4d11" stroke-width="1.5"/><path d="M54 81V43H92V81M54 67H92M54 60H92" stroke="#a6531a" stroke-width="5" fill="none"/><text x="20" y="18" fill="#873e13" font-weight="bold" font-size="12">Chair</text>';
+  }
+  if(d.camera.problem) frame+='<rect width="300" height="108" fill="#132231" opacity=".88"/>';
+  el("camera").innerHTML=frame;
+  el("cameraText").textContent=d.camera.problem?"Image quality check failed":c.reason==="stale_vision"?"Frame expired":d.camera.objects.length?"Chair blocks columns 1 and 2":"No localized objects in this frame";
+  if(!el("scenes").children.length) {
+    Object.entries(d.scenes).forEach(([key,title],i)=>{
+      const btn=document.createElement("button");
+      btn.dataset.scene=key;
+      btn.innerHTML="<span>"+String(i+1).padStart(2,"0")+"</span>";
+      btn.append(title);
+      btn.onclick=()=>{scene=key;loadScene()};
+      el("scenes").append(btn);
+    });
+  }
+  for(const b of el("scenes").children)b.setAttribute("aria-pressed",b.dataset.scene===scene);
+}
+let scene="chair", request=0;
+async function loadScene(){
+  const id=++request, yaw=el("yaw").value;
+  el("angle").textContent=yaw+"°";
+  try{
+    const res=await fetch("/replay?scene="+scene+"&yaw="+yaw,{headers:{"X-Sarathi":"replay"},signal:AbortSignal.timeout(5000)});
+    if(!res.ok)throw Error();
+    const data=await res.json();
+    if(id===request)render(data);
+  }catch(e){
+    if(id!==request)return;
+    el("action").textContent="Hold";
+    el("action").style.color=amber;
+    el("explain").textContent="Replay unavailable. Select a scene to retry.";
+    el("previewTurn").hidden=true;
+    el("turnState").textContent="";
+    for(const name of ["radar","bearing","lanes","timing","age","grid","camera","cameraText","floor","base"])el(name).replaceChildren();
+  }
+}
+el("yaw").oninput=()=>{el("angle").textContent=el("yaw").value+"°"};
+el("yaw").onchange=loadScene;
+loadScene();
+</script></body></html>
