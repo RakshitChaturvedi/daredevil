@@ -43,8 +43,8 @@ def signature(value):
 def session_id(event):
     jar = SimpleCookie()
     jar.load("; ".join(event.get("cookies", [])))
-    if "__Host-aegis" in jar:
-        token = jar["__Host-aegis"].value
+    if "__Host-sarathi" in jar:
+        token = jar["__Host-sarathi"].value
         value, _, sig = token.rpartition(".")
         if token.isascii() and hmac.compare_digest(sig, signature(value)):
             expiry, sid = value.split(".")
@@ -90,7 +90,7 @@ def handler(event, context):
         code = parse_qs(body[:256]).get("code", [""])[0]
         if hmac.compare_digest(digest(code), os.environ["ACCESS_HASH"]):
             value = f"{int(time.time()) + 604800}.{secrets.token_hex(16)}"
-            cookie = f"__Host-aegis={value}.{signature(value)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=604800"
+            cookie = f"__Host-sarathi={value}.{signature(value)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=604800"
             return {"statusCode": 303, "headers": {**headers, "location": "/"}, "cookies": [cookie]}
         return {"statusCode": 403, "headers": headers, "body": "Invalid code. Go back and try again."}
     sid = session_id(event)

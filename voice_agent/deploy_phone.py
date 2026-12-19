@@ -1,4 +1,4 @@
-"""Build, deploy and verify the Aegis phone app. Run from voice_agent/."""
+"""Build, deploy and verify the Sarathi phone app. Run from voice_agent/."""
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ import httpx
 build = Path("build")
 bundle = build / "phone.zip"
 region = "ap-south-1"
-stack = "aegis-phone"
+stack = "sarathi-voice-phone"
 
 
 def package():
@@ -34,23 +34,23 @@ def package():
 
 
 def deploy():
-    session = boto3.Session(profile_name="aegis", region_name=region)
+    session = boto3.Session(region_name=region)
     account = session.client("sts").get_caller_identity()["Account"]
     cf = session.client("cloudformation")
     template = Path("phone.yaml").read_text(encoding="utf-8-sig")
     cf.validate_template(TemplateBody=template)
-    config = build / f"phone-{account}.json"
+    config = build / f"sarathi-voice-phone-{account}.json"
     try:
         info = cf.describe_stacks(StackName=stack)["Stacks"][0]
     except ClientError as exc:
         if "does not exist" not in str(exc):
             raise
         info = None
-    if info and (not config.exists() or info.get("Description") != "Aegis private phone app"):
+    if info and (not config.exists() or info.get("Description") != "Sarathi private phone app"):
         raise RuntimeError("Check ownership of the existing stack before updating")
     s3 = session.client("s3")
     if not config.exists():
-        settings = dict(Bucket="aegis-phone-" + secrets.token_hex(12),
+        settings = dict(Bucket="sarathi-voice-phone-" + secrets.token_hex(12),
                         SessionKey=secrets.token_hex(32), code=secrets.token_hex(12))
         config.write_text(json.dumps(settings))
     settings = json.loads(config.read_text())
@@ -82,7 +82,7 @@ def deploy():
     with httpx.Client(base_url=url, timeout=30) as client:
         assert client.get("/api/state").status_code == 401
         assert client.post("/login", data={"code": code}).status_code == 303
-        assert "AEGIS" in client.get("/").raise_for_status().text
+        assert "Sarathi Voice Agent" in client.get("/").raise_for_status().text
         assert client.get("/api/config").raise_for_status().json()["brainProvider"] == "bedrock"
         assert client.get("/api/state").raise_for_status().json()["cane"]["connected"] is False
         client.get("/static/pcm-vad-processor.js").raise_for_status()

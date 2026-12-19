@@ -49,7 +49,7 @@ def test():
       if scene=="unconfirmed":ok &= row[0]=="7"
       summary.writerow([scene,min(h),max(h),row[-3],ok]);s.flush()
     proc.stdin.close()
- (root/'done.txt').write_text(os.environ['AEGIS_RUN'])
+ (root/'done.txt').write_text(os.environ['SARATHI_RUN'])
 try:test()
 except Exception:traceback.print_exc()
 finally:r.simulationQuit(0)

@@ -1,4 +1,4 @@
-"""Local read-only Sarathi and AEGIS_Bench range display. Run after initializing the sensors.
+"""Read-only Sarathi range display for schema 2 JSON and plain-text sensor readings.
 
     python tools/sensor_view.py COM11
 
@@ -23,6 +23,44 @@ INK, DIM, MINT = "#f2f7fb", "#aec3d2", "#70dfcb"
 RANGES = [(400, "#ffaf72", "<40 cm"), (800, "#a3d6fb", "40–79.9"),
           (float("inf"), "#396998", "80+ cm")]
 WINDOW = 20
+# Raw zone 15 is upper left from the handle. Reversing the flat 4x4 grid
+# flips both axes once, without modifying the serial data or the floor reading.
+MOUNTED_ORDER = list(reversed(range(16)))
+RAW_ORDER = list(range(16))
+
+
+def wheel_check(grid, floor_mm, period_ms):
+    """Describe bench inputs in mounted order. Never create a drive command."""
+    halves = [[mm for i, mm in enumerate(grid) if i % 4 // 2 == side and in_range(mm)]
+              for side in (0, 1)]
+    left, right = (min(side, default=None) for side in halves)
+    # Compare visible ranges with the fixture limits in Steering.h and Supervisor.h.
+    # A partial half can reveal an obstacle but cannot establish an opening.
+    issues = []
+    if any(side and min(side) < 350 for side in halves):
+        issues.append("under 35 cm")
+    if any(len(side) != 8 for side in halves):
+        issues.append("incomplete grid")
+    if all(side and min(side) < 1500 for side in halves):
+        issues.append("neither side reaches 1.5 m")
+    if not in_range(floor_mm) or floor_mm > 2000:
+        issues.append("floor unknown")
+    if period_ms is None or not 0 < period_ms <= 240:
+        issues.append("waiting for faster frames")
+    if issues:
+        finding = "HOLD   /   " + "   •   ".join(issues)
+    elif min(left, right) > 1050:
+        finding = "No near obstacle in this frame"
+    elif abs(left - right) < 300:
+        finding = "HOLD   /   no distinct opening"
+    else:
+        finding = "More space on the " + ("left" if left > right else "right")
+
+    def describe(name, side):
+        nearest = f"{min(side) / 10:.1f} cm" if side else "unknown"
+        return f"{name}   {nearest}   ({len(side)}/8)"
+
+    return finding, describe("Left", halves[0]), describe("Right", halves[1])
 
 
 def tile(mm):
@@ -35,24 +73,25 @@ def tile(mm):
 class View:
     def __init__(self, root, port):
         root.title("Sarathi  /  Sensor view")
-        root.geometry("912x558")
-        root.minsize(760, 500)
+        root.geometry("912x572")
+        root.minsize(800, 540)
         self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.port = port
         self.samples = deque(maxlen=256)
         self.grid = [None] * 16
         self.last = {"front": -float("inf"), "down": -float("inf")}
+        self.period_ms = None
         self.decoder = BenchDecoder()
         self.buffer = bytearray()
         self.error = None
-        self.order = list(range(16))
+        self.orient("reset")
         bar = tk.Frame(root, bg=PANEL)
         bar.pack(side="bottom", fill="x", before=self.canvas)
-        tk.Label(bar, text="Adjust display only", font=("Segoe UI", -14), bg=PANEL,
-                 fg=DIM).pack(side="left", padx=20)
-        for label, action in [("Rotate 90°", "rotate"), ("Mirror left/right", "mirror"),
-                              ("Raw order", "reset")]:
+        tk.Label(bar, text="Display", font=("Segoe UI", -14), bg=PANEL,
+                 fg=DIM).pack(side="left", padx=15)
+        for label, action in [("Mounted view", "reset"), ("Raw order", "raw"),
+                              ("Rotate 90°", "rotate"), ("Mirror left/right", "mirror")]:
             tk.Button(bar, text=label, command=lambda a=action: self.orient(a),
                       font=("Segoe UI", -14), bg=UNKNOWN, fg=INK, activebackground=MINT,
                       activeforeground=BG, relief="flat", padx=12, pady=5).pack(
@@ -63,8 +102,10 @@ class View:
             self.order = [self.order[(3 - c) * 4 + r] for r in range(4) for c in range(4)]
         elif action == "mirror":
             self.order = [self.order[i ^ 3] for i in range(16)]
+        elif action == "raw":
+            self.order = RAW_ORDER.copy()
         else:
-            self.order = list(range(16))
+            self.order = MOUNTED_ORDER.copy()
 
     def receive(self, data, now):
         self.buffer.extend(data)
@@ -73,11 +114,13 @@ class View:
             event = self.decoder.feed(line.decode("ascii", "replace").strip())
             if event:
                 kind, value = event
-                self.last[kind] = now
                 if kind == "front":
+                    previous = self.last.get(kind, -float("inf"))
+                    self.period_ms = round((now - previous) * 1000) if previous >= 0 else None
                     self.grid = value
                 else:
                     self.samples.append((now, value if in_range(value) else None))
+                self.last[kind] = now
         if len(self.buffer) > 4096:
             self.buffer.clear()
             self.decoder = BenchDecoder()
@@ -85,7 +128,7 @@ class View:
     def draw(self, now):
         c = self.canvas
         c.delete("all")
-        w, h = c.winfo_width(), c.winfo_height()
+        w, h = c.winfo_width(), c.winfo_height() - 46
         if w < 300:
             return
 
@@ -114,8 +157,9 @@ class View:
         text(40, 90, "Forward   /   cm", 18, weight="bold")
         count = sum(map(in_range, grid))
         text(split - 24, 90, f"{count} of 16 zones" if front_ok else "No fresh grid", 14, DIM, "e")
-        order = "Raw order" if self.order == list(range(16)) else "Adjusted view"
-        text(40, 116, f"VL53L5CX   •   {order}, orientation unverified", 13, DIM)
+        order = ("Mounted view   •   180° from raw" if self.order == MOUNTED_ORDER
+                 else "Raw order" if self.order == RAW_ORDER else "Adjusted view")
+        text(40, 116, f"VL53L5CX   •   {order}", 13, DIM)
         dx, dy = (split - 60) / 4, (h - 239) / 4
         for i, index in enumerate(self.order):
             x, y = 40 + dx * (i % 4), 140 + dy * (i // 4)
@@ -155,7 +199,15 @@ class View:
                 prev = (x, y, t)
             text(x0, bottom + 20, "−20 s", 12, DIM)
             text(right, bottom + 20, "Now", 12, DIM, "e")
-        text(24, h - 28, "Bench test only    /    Missing readings are unknown. Floor distance is unverified.", 14, DIM)
+        finding, left_note, right_note = wheel_check(
+            [grid[i] for i in MOUNTED_ORDER], current, self.period_ms if front_ok else None)
+        rate = f"USB interval ~{self.period_ms} ms" if front_ok and self.period_ms else "Waiting for grid"
+        text(24, h - 31, "Wheel check   /   Mounted view", 14, MINT, weight="bold")
+        text(260, h - 31, left_note, 14)
+        text(451, h - 31, right_note, 14)
+        text(w - 24, h - 31, rate, 13, DIM, "e")
+        text(24, h - 4, finding, 14, RANGES[0][1] if finding.startswith("HOLD") else INK)
+        text(24, h + 23, "Bench only   /   No motor commands. Floor calibration and physical clearance unverified.", 13, DIM)
 
     def poll(self, link):
         now = time.monotonic()

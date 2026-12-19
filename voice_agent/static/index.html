@@ -136,7 +136,7 @@
             <option value="hi-IN">Hindi (हिन्दी)</option>
             <option value="te-IN">Telugu (తెలుగు · Browser fallback)</option>
           </select>
-          <label class="toggle"><input id="wake-word-chk" type="checkbox" />Wake word ("Hey Aegis")</label>
+          <label class="toggle"><input id="wake-word-chk" type="checkbox" />Wake word ("Hey Sarathi")</label>
           <label class="toggle"><input id="voice-bargein-chk" type="checkbox" />Voice barge-in (earbuds)</label>
         </div>
 
@@ -220,7 +220,7 @@
       const FOLLOWUP_WINDOW_MS = 15000;
       const HISTORY_TTL_MS = 120000;
 
-      const WAKE_WORD_RE = /^\s*(?:(?:hey|he|hi|ok|okay)\s+)?(?:aegis|egis|ages|igis|agis|eegis|edges|a\s+gist|एजिस|ఈజిస్)(?=$|[\s,.!?;:।—-])/i;
+      const WAKE_WORD_RE = /^\s*(?:(?:hey|he|hi|ok|okay)\s+)?(?:sarathi|saarathi|sarati|सारथी|సారథి)(?=$|[\s,.!?;:।—-])/i;
       const SOS_CANCEL_RE = /^(?:please\s+)?(?:cancel|stop|abort|never\s*mind|no|रद्द|रुको|ఆపు|వద్దు)(?:\s+(?:the\s+)?sos)?[.!?।]*$/i;
 
       let appConfig = {
@@ -765,7 +765,7 @@
         if (now < wakeWindowUntil) {
           return { pass: true, question: cleaned };
         }
-        setStatus(`Standby — heard "${cleaned}" (say "Hey Aegis")`);
+        setStatus(`Standby — heard "${cleaned}" (say "Hey Sarathi")`);
         return { pass: false };
       }
 
@@ -1159,7 +1159,7 @@
         const waitingWake = wakeWordChk.checked && handsFreeActive && Date.now() >= wakeWindowUntil && !sosCountdownTimer;
         setStatus(sosCountdownTimer
           ? 'SOS countdown active — say "Cancel" to stop!'
-          : (waitingWake ? `Standby (Browser STT ${rec.lang}) — say "Hey Aegis"...` : `Listening (Browser STT ${rec.lang})...`));
+          : (waitingWake ? `Standby (Browser STT ${rec.lang}) — say "Hey Sarathi"...` : `Listening (Browser STT ${rec.lang})...`));
 
         rec.onspeechstart = () => { if (recognition === rec) setAgentState("RECORDING"); };
         rec.onresult = (ev) => {
@@ -1207,7 +1207,7 @@
             const waitingWake = wakeWordChk.checked && handsFreeActive && Date.now() >= wakeWindowUntil && !sosCountdownTimer;
             setStatus(sosCountdownTimer
               ? 'SOS countdown active — say "Cancel" to stop!'
-              : (waitingWake ? `Standby (${lang}) — say "Hey Aegis"...` : `Listening (${lang}) — speak and pause...`));
+              : (waitingWake ? `Standby (${lang}) — say "Hey Sarathi"...` : `Listening (${lang}) — speak and pause...`));
           } else {
             if (voiceBargeInChk.checked && !await ensureVadWorkletRunning()) return;
             if (generation !== turnGeneration) return;

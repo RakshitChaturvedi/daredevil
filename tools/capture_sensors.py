@@ -1,13 +1,14 @@
-"""Record Sarathi schema 2 or AEGIS_Bench output without flashing or sending actuator commands.
+"""Record Sarathi schema 2 JSON or plain-text sensor readings without sending actuator commands.
 
 Disconnect the motor battery first. Requires pyserial 3.5.
-Run without arguments to list USB ports. Use the ESP32-S3 Serial/JTAG port:
+Run without arguments to list USB ports. Schema 2 streams automatically.
+
+    python tools/capture_sensors.py COM11 --label flat-floor
+
+Use status/init only with plain-text firmware that accepts ? and i over native USB Serial/JTAG.
 
     python tools/capture_sensors.py COM11 --mode status --seconds 3
     python tools/capture_sensors.py COM11 --mode init --seconds 20
-    python tools/capture_sensors.py COM11 --label flat-floor
-
-Only use status/init with AEGIS_Bench. Sarathi streams automatically.
 """
 
 import argparse
@@ -174,7 +175,7 @@ def main():
     if port is None:
         parser.error("Select a listed USB serial port.")
     if args.mode != "listen" and ((port.vid, port.pid) != NATIVE_USB or args.baud != 115200):
-        parser.error("Commands require AEGIS_Bench on native USB Serial/JTAG at 115200.")
+        parser.error("Commands require plain-text mode on native USB Serial/JTAG at 115200.")
     if args.seconds <= 0:
         parser.error("Duration must be positive.")
     try:

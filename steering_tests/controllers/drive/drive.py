@@ -44,7 +44,7 @@ def test():
       if scene in ("left_gap","right_gap"):ok &= all(abs(b-a)<=12 for a,b in zip(h,h[1:]))
       summary.writerow([scene,min(h),max(h),row[-3],ok]);s.flush()
     proc.stdin.close()
- (root/'done.txt').write_text(os.environ['AEGIS_RUN'])
+ (root/'done.txt').write_text(os.environ['SARATHI_RUN'])
 try:test()
 except Exception:traceback.print_exc()
 finally:r.simulationQuit(0)

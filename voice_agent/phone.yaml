@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Aegis private phone app
+Description: Sarathi private phone app
 Parameters:
   Bucket: {Type: String}
   Artifact: {Type: String}
@@ -28,7 +28,7 @@ Resources:
             Principal: {Service: lambda.amazonaws.com}
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: AegisRuntime
+        - PolicyName: SarathiRuntime
           PolicyDocument:
             Version: '2012-10-17'
             Statement:

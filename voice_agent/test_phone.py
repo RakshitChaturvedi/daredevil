@@ -49,7 +49,7 @@ def test_phone_auth(phone):
     assert phone("/login", body="code=wrong")["statusCode"] == 403
     cookie = phone("/login", body="code=test-code")["cookies"][0].split(";")[0]
     assert phone("/api/state", cookie + "0")["statusCode"] == 401
-    assert "AEGIS" in phone("/", cookie)["body"]
+    assert "Sarathi Voice Agent" in phone("/", cookie)["body"]
     assert phone("/static/pcm-vad-processor.js", cookie)["statusCode"] == 200
     assert phone("/api/config", cookie)["statusCode"] == 200
 

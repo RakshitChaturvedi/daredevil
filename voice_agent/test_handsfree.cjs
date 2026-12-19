@@ -118,7 +118,7 @@ test("wake word gates voice on start and after expiry, and text bypasses it", as
   await app.advance(100);
   await app.run('askBrain("cane battery", true)');
   assert.equal(app.requests.filter(({ url }) => url === "/api/chat").length, 0);
-  await app.run('askBrain("Hey Aegis!", true)');
+  await app.run('askBrain("Hey Sarathi!", true)');
   await app.run('askBrain("cane battery", true)');
   await app.advance(16000);
   await app.run('askBrain("cane battery", true)');
@@ -132,7 +132,7 @@ test("background conversation does not speak back or renew the wake window", asy
   app.element("wake-word-chk").checked = true;
   await app.run("startHandsFree()");
   await app.advance(100);
-  await app.run('askBrain("Hey Aegis!", true)');
+  await app.run('askBrain("Hey Sarathi!", true)');
   const deadline = app.run("wakeWindowUntil");
   await app.advance(2000);
   app.run('speakAsync = async () => { throw new Error("Unexpected speech"); };');
