@@ -1,0 +1,90 @@
+# Android USB-C camera bench
+
+Use a **stationary stand with the motor battery disconnected**. Keep the board's USB supply separate from the motor battery. Do not walk with the test rig or use the results as mobility advice. There is no wheel command in the phone path.
+
+The phone hosts the ESP32-S3 over USB and captures the rear camera. On the local bench, Wi-Fi carries the phone's requests through a private Android Debug Bridge (ADB) tunnel to a laptop. The laptop runs the image comparison and decision logic. On AWS, the same page can call a hosted API over HTTPS without the laptop or ADB.
+
+## 1. Check the laptop first
+
+On this PC, open [the camera bench](http://127.0.0.1:8790/) if the server is already running. Choose **Try box test**. Two generated JPEGs go through the local detector. Look for four highlighted cells on the left, **Blocked / Blocked / No veto / No veto**, and **Hold**. This test uses no camera or USB data. Choose **Stop all** to clear it.
+
+On a fresh Windows installation, use Python 3.11 or newer and run from the repository root.
+
+```powershell
+python -m venv guidance/.venv
+.\guidance\.venv\Scripts\python.exe -m pip install "Pillow>=11,<14"
+.\guidance\.venv\Scripts\python.exe -B guidance/phone_server.py --port 8790
+```
+
+The server binds only to 127.0.0.1. Use Ctrl+C to stop a manually started server. The phone launcher can also start it automatically. Do not expose the port to the LAN.
+
+## 2. Give the phone access to the laptop
+
+1. Use an Android 11+ phone with USB host support and current Chrome. Connect both devices to the same trusted private Wi-Fi. Keep the USB-C port free for the board.
+2. If ADB is missing, download [Google SDK Platform-Tools for Windows](https://developer.android.com/tools/releases/platform-tools), review the terms and extract the ZIP into Downloads. Check that `%USERPROFILE%\Downloads\platform-tools\adb.exe` exists. The launcher also checks PATH and the standard Android SDK location. Android Studio is optional.
+3. Enable Developer options by tapping **Build number** seven times in the phone's About settings if needed. In Developer options, enable [Wireless debugging](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi) and choose **Pair device with pairing code**.
+4. On Windows, double-click [connect_phone.cmd](connect_phone.cmd). Type the pairing screen's **IP address and port**, then enter the pairing code in that terminal only. For a previously paired computer, press Enter at the first prompt.
+5. Return to the main Wireless debugging screen. Type that screen's **IP address and port** into the launcher. The connection port generally differs from the pairing port. Leave the terminal open.
+6. When the launcher says to open the page, visit **http://127.0.0.1:8790/** in Android Chrome. Check that the page says **Local comparison**. Before the tunnel is active, that address points only to the phone.
+
+The launcher forwards one loopback port with `adb reverse`. No laptop firewall exception or public tunnel is needed. Use only your own trusted computer because wireless debugging grants device access. If pairing fails, recheck both ports and avoid a guest network that isolates devices.
+
+## 3. Connect the cane and check the floor
+
+1. Keep the motor battery disconnected. Close any laptop sensor viewer or serial monitor and unplug the ESP32 from the PC. Use a USB-C **data** cable, or a USB host/OTG adapter and data cable, from the phone to the board's [native USB Serial/JTAG port](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html). Use the same board port used for the laptop captures.
+2. Tap **Connect ESP32** and select the Espressif device. Approve the Android USB prompt. [Chrome WebUSB](https://developer.chrome.com/docs/capabilities/usb) must be able to claim the CDC serial interfaces of device `303a:1001`. If no device appears, check USB host support, cable, port, and any competing serial app. Leave power off if detection fails.
+3. Wait for **Receiving**. If the known plain-text bench firmware is silent, confirm the battery checkbox and tap **Initialize sensors** once. The page sends `?` and waits for `IO4=0 IO5=0 running=0` before sending `i`. Do not initialize unknown firmware. Schema 2 streams on boot and needs no initialization.
+4. Stand the cane still over level floor in its test position. Choose **Measure flat floor**. The median of 15 consecutive readings is used if their spread is at most 60 mm. A missing return or a change of at least 150 mm from the baseline prevents guidance. The downward distance is along its beam.
+5. The grid uses centimetres as seen from behind the handle. It rotates serial order 180° once. A dash means unknown. Use a tall card reaching above the 60 cm forward sensor to check the left, centre and right as described below. Leave the alignment box unchecked if the two views disagree.
+
+## 4. Test the camera and the 30 cm box
+
+Camera testing also works by itself. Without complete sensor inputs the top of the page stays on **Hold**.
+
+1. Secure the phone facing forward. Use **Open camera** and allow rear-camera access. Check that the preview includes the test area, especially the floor 30 cm ahead. The page uses a centred 512 × 384 crop. Preview alone does not send frames.
+2. Remove the box and card. With even lighting and no bystanders, check the permission to send snapshots to the laptop. Tap **Set empty view**, wait for **reference saved**, then tap **Start analysis**. Keep the phone still.
+3. Place the tall card about 80 cm away on your left as seen from the handle. Move your hand out of view. Check that orange image cells and shorter grid ranges appear on the same side. Repeat on your right and in the centre. Only confirm alignment after verifying the column boundaries. Remove the card.
+4. Put the 30 cm tall box 30 cm in front, first on the left, then the right, then across the centre. Keep the phone and cane fixed. Record the camera columns, number of valid grid cells, floor distance and hold reason for each position. **No veto** only means the detector found no qualifying change. It does not establish an open path.
+5. If the box is outside the crop, adjust the fixed mount, recheck alignment and recapture the empty view. At a 60 cm sensor height the top of a 30 cm box 30 cm ahead is about 45° below horizontal. The actual sensor tilt and phone height matter. Do not assume both can see the box.
+6. Choose **Stop all** before unplugging. Press Enter in the launcher to remove its forward and disconnect. Disable Wireless debugging and forget the paired computer if no longer needed. Stop any server you started separately.
+
+For a manual turn test, tap **Enable voice** and listen for the confirmation. With the alignment verified and the floor calibrated, try a chair slightly to the left about one metre ahead. A current camera detection and a nearby depth return in the same column can prompt a 15° scan. The engine prefers the side with fewer camera obstructions, then the farther observed edge. Turn the cane in place on the stand. The main status can remain **Hold** during this prompt. The forward grid shows its measured update rate independently of camera processing.
+
+### How to read a hold
+
+- The local detector compares a small reference image against new JPEGs on the laptop. Shadows, exposure changes, a moving camera or an object already in the reference can invalidate this test. A large change requires a new empty view. The application writes no camera files. The reference is held in laptop memory, with up to eight scans and inactive entries evicted on the next request after two minutes. Stop the server to clear memory immediately.
+- The current plain-text stream has USB receipt times only. Direction stays disabled. Schema 2 adds boot identity, ordering and device ticks for pairing. USB buffering can still affect freshness. The phone uses a single stationary heading and cannot measure a 360° sweep.
+- An incomplete 4 × 4 grid, very close return, bad floor, failed calibration, expired frame or missing connection blocks a cue. Camera evidence can veto a column. It cannot supply missing depth. The dashboard displays observations only. Use the [replay viewer](README.md) to exercise simulated openings.
+
+## Optional AWS phone deployment
+
+**For a later authorized test only.** Deployment creates billable resources. Camera analysis sends images to AWS. The default [CloudFormation template](template.yaml) has no public endpoint on a fresh deployment. A nonempty `PhoneTokenHash` adds a public HTTPS page and an [API Gateway HTTP API](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html). Lambda checks the bearer token for every data request. Use a dedicated short-lived test stack. Anyone with the token can generate charges. Route throttles are not a spending cap.
+
+- The vision Lambda requests [Rekognition DetectLabels](https://docs.aws.amazon.com/rekognition/latest/APIReference/API_DetectLabels.html) for boxes and image quality. A recognized object can veto columns. The service can miss small or unfamiliar objects. Check the visible result for each placement.
+- The guide Lambda reads the most recent summary and runs the decision logic independently of image upload. DynamoDB contains summaries and scan state. The application does not write raw photos to S3 or DynamoDB. The 120-second TTL is for cleanup. The engine separately enforces 550 ms sensor and 1,200 ms camera limits.
+- The phone captures and transports data. No AWS access keys go on the device. The page limits cloud requests to one image at a time and at most about 1.6 per second. The grid shows the measured round-trip time of the AWS decision. The local empty-view controls are hidden in cloud mode.
+- When Android provides orientation readings, the page uses the rear camera direction to track relative turns. The server checks that the camera and range pair faced within 4° of each other. A tilt change over 8° from startup withholds a cue. The spoken 15° is a scan step. Measure the actual camera and sensor alignment before testing other turn angles.
+- In the stationary turn test, the browser says **Stop** first and waits for speech to finish. It then needs a fresh direction result before speaking the angle. Keep motor power disconnected and turn the phone and cane together by hand. The phone measures motion of its mount. With the cane held still and the wheel free in the air, its orientation cannot measure the wheel's rotation.
+
+With AWS CLI credentials on the computer, choose a region supporting Rekognition and a private artifact bucket in the same region. Set `$env:ARTIFACT_BUCKET` to the bucket name. From the repository root in a private PowerShell session, [package the Lambda sources](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-cli-package.html) and deploy.
+
+```powershell
+Set-Location guidance
+$token = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$digest = $token | python -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.read().strip().encode()).hexdigest())"
+aws cloudformation package --template-file template.yaml --s3-bucket $env:ARTIFACT_BUCKET --s3-prefix sarathi-camera --output-template-file packaged.yaml
+aws cloudformation deploy --template-file packaged.yaml --stack-name sarathi-camera --capabilities CAPABILITY_IAM --parameter-overrides "PhoneTokenHash=$digest"
+aws cloudformation describe-stacks --stack-name sarathi-camera --query "Stacks[0].Outputs[?OutputKey=='PhoneUrl'].OutputValue" --output text
+```
+
+Open the resulting HTTPS URL in Android Chrome with the ESP32 connected. Keep the mounted cane still over level floor, verify the camera and grid alignment, and disconnect the motor battery before choosing **Connect**. Enter the token from your private terminal when prompted. Connect starts camera snapshots to AWS, USB readings, voice and floor measurement. Accept Chrome's camera and USB permissions when prompted. Reloading in the same tab reuses the access and floor baseline. Use a new tab with the original link for a new baseline when the mount changes. Close the tab to stop the test.
+
+For a temporary link on your own phone, set `PhoneExpiresAt` to a Unix timestamp in seconds at deployment. The page can read the token from a private link ending in `/#access=<token>`. It clears the fragment on load and sends the token in the authorization header. Anyone with a copy of the link can use it until expiry, so avoid shared channels. Save the original link to reopen the bench after reloading.
+
+After the authorized test close the tab and remove this dedicated test stack if finished with its state. The following cleanup deletes the test table and endpoint. It leaves the separate artifact bucket intact.
+
+```powershell
+aws cloudformation delete-stack --stack-name sarathi-camera
+aws cloudformation wait stack-delete-complete --stack-name sarathi-camera
+Remove-Variable token,digest
+```

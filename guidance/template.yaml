@@ -1,0 +1,156 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Sarathi indoor guidance demo with optional authenticated Android bench
+Parameters:
+  PhoneTokenHash:
+    Type: String
+    NoEcho: true
+    Default: ''
+    AllowedPattern: '^([a-f0-9]{64})?$'
+    Description: Leave empty for IAM only. A SHA-256 digest enables the phone API.
+  PhoneExpiresAt:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: Unix seconds after which phone access stops. Zero leaves access active.
+Conditions:
+  PhoneEnabled: !Not [!Equals [!Ref PhoneTokenHash, '']]
+Resources:
+  ScanState:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: scan, AttributeType: S}
+      KeySchema:
+        - {AttributeName: scan, KeyType: HASH}
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+  VisionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ImageAnalysis
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: rekognition:DetectLabels
+                Resource: '*'
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt ScanState.Arn
+  GuideRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ScanAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+                Resource: !GetAtt ScanState.Arn
+  Vision:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code: src/
+      Runtime: python3.13
+      Handler: phone_api.vision_entry
+      Role: !GetAtt VisionRole.Arn
+      Timeout: 8
+      MemorySize: 512
+      Environment:
+        Variables: {STATE_TABLE: !Ref ScanState, PHONE_TOKEN_HASH: !Ref PhoneTokenHash, PHONE_EXPIRES_AT: !Sub '${PhoneExpiresAt}'}
+  Guide:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code: src/
+      Runtime: python3.13
+      Handler: phone_api.guide_entry
+      Role: !GetAtt GuideRole.Arn
+      Timeout: 4
+      MemorySize: 512
+      Environment:
+        Variables: {STATE_TABLE: !Ref ScanState, PHONE_TOKEN_HASH: !Ref PhoneTokenHash, PHONE_EXPIRES_AT: !Sub '${PhoneExpiresAt}'}
+  PhoneApi:
+    Type: AWS::ApiGatewayV2::Api
+    Condition: PhoneEnabled
+    Properties:
+      Name: !Sub '${AWS::StackName}-bench'
+      ProtocolType: HTTP
+  PhoneStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Condition: PhoneEnabled
+    DependsOn: [PhoneRoute, CameraRoute]
+    Properties:
+      ApiId: !Ref PhoneApi
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingRateLimit: 10, ThrottlingBurstLimit: 12}
+      RouteSettings:
+        'POST /api/vision': {ThrottlingRateLimit: 2, ThrottlingBurstLimit: 3}
+  CameraIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Condition: PhoneEnabled
+    Properties:
+      ApiId: !Ref PhoneApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Vision.Arn
+      PayloadFormatVersion: '2.0'
+  PhoneIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Condition: PhoneEnabled
+    Properties:
+      ApiId: !Ref PhoneApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Guide.Arn
+      PayloadFormatVersion: '2.0'
+  CameraRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: PhoneEnabled
+    Properties:
+      ApiId: !Ref PhoneApi
+      RouteKey: POST /api/vision
+      Target: !Sub integrations/${CameraIntegration}
+  PhoneRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: PhoneEnabled
+    Properties:
+      ApiId: !Ref PhoneApi
+      RouteKey: '$default'
+      Target: !Sub integrations/${PhoneIntegration}
+  AllowCamera:
+    Type: AWS::Lambda::Permission
+    Condition: PhoneEnabled
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Vision
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${PhoneApi}/*/POST/api/vision'
+  AllowPhone:
+    Type: AWS::Lambda::Permission
+    Condition: PhoneEnabled
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Guide
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${PhoneApi}/*'
+Outputs:
+  PhoneUrl:
+    Condition: PhoneEnabled
+    Value: !GetAtt PhoneApi.ApiEndpoint
+  VisionFunction:
+    Value: !Ref Vision
+  GuideFunction:
+    Value: !Ref Guide

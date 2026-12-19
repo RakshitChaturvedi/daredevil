@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sarathi · Camera bench</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef4f2;color:#163338;font:15px/1.45 system-ui,sans-serif}
+header,main,footer{width:min(100% - 28px,980px);margin:auto}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding:19px 0}header strong{letter-spacing:-1px;font-size:23px}header b{background:#006553;color:#d3fff0;border-radius:50%;padding:4px 8px;font-size:16px;margin-right:7px}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.6px}h2{font-size:17px}
+small,p,footer{color:#506a70;font-size:13px}small{background:#dde9e6;padding:4px 9px;border-radius:7px}
+main{display:grid;grid-template-columns:1.35fr 1fr;align-items:start;gap:16px}
+section{border:1px solid #d9e4e1;background:white;padding:18px;border-radius:18px;min-width:0;display:grid;gap:13px}
+#gate,#cue{grid-column:1/-1}#cue{background:#102f38;color:white;gap:4px;border:none}
+#cue p{color:#bfd5d6}#cue strong{font-size:12px;letter-spacing:1px;color:#ffd394}
+button,input{font:inherit;min-width:0;border:0;border-radius:10px;background:#e6efec;padding:12px 13px;font-weight:600;color:#154740}
+button{cursor:pointer}button.main{background:#006b5d;color:white}button:disabled{opacity:.48;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #12ac93}
+.controls{display:flex;flex-wrap:wrap;gap:8px}.controls button,.controls input{flex:1 auto}
+.preview{position:relative;background:#102f38;color:#c5dfda;aspect-ratio:4/3;border-radius:12px;overflow:hidden}
+canvas,video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#blank{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:20px;gap:9px}
+#blank svg{margin:auto}#video{opacity:0;pointer-events:none}
+#grid,#mask{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;text-align:center}
+#grid span{font-size:17px;font-weight:650;padding:10px 0;color:#1c514a;background:#d9f3e9;border-radius:7px}
+#grid .near,#mask .near{color:#743105;background:#ffddbc}
+#grid .unknown,#mask span{color:#637879;background:#edf2f2}
+#mask span{font-size:12px;font-weight:600;padding:6px 0;border-radius:6px}
+hr{margin:0;border:none;border-top:1px solid #dfebe8}
+label{display:flex;gap:9px;align-items:start;font-size:13px}input[type=checkbox]{width:18px;height:18px;margin:1px 0;flex:none;accent-color:#006b5d}
+footer{padding:16px 0 32px}#stop{background:#ffe5df;color:#8e311f}
+[hidden]{display:none!important}#note{color:#943c20}
+body.cloud .manual{display:none!important}
+@media(max-width:740px){main{grid-template-columns:1fr;gap:12px}section{padding:14px}button{font-size:14px}header strong{font-size:20px}header{padding:12px 0}}
+</style>
+<script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/phone.js" defer></script>
+</head>
+<body>
+<header><strong><b>➤</b>Sarathi</strong><small id="backend">Camera bench</small></header>
+<main>
+<section id="gate" hidden>
+<h2>Connect to the bench</h2>
+<div class="controls"><input id="token" type="password" aria-label="Bench access token" placeholder="Access token" autocomplete="off"><button class="main" id="unlock">Connect</button></div>
+<p id="accessHelp">Connect starts USB and voice guidance and sends rear camera frames to AWS. Start with the cane on its stand over a flat floor, the motor battery disconnected, and the camera and depth grid aligned.</p>
+<p id="note" role="alert"></p>
+</section>
+<section id="cue" aria-live="polite">
+<div class="row"><strong>STATIONARY TEST • NO DRIVE</strong><button class="manual" id="stop">Stop all</button></div>
+<h1 id="action">Hold</h1><p id="reason">Waiting for the camera and USB sensors.</p>
+<div class="controls manual"><button id="voice">Enable voice</button></div>
+<p id="scanCue" aria-live="polite">Voice cues are for turning the cane in place.</p>
+<p id="orientation">Waiting for phone orientation.</p>
+</section>
+<section>
+<div class="row"><h2>Rear camera</h2><small id="visionState">Off</small></div>
+<div class="preview">
+<video playsinline muted id="video"></video><canvas width="512" height="384" id="frame"></canvas>
+<div id="blank"><svg width="60" height="48" viewBox="0 0 60 48" fill="none" stroke="#83dec9" stroke-width="2.5"><path d="M9 11H17L22 5H38L43 11H51Q56 11 56 16V37Q56 42 51 42H9Q4 42 4 37V16Q4 11 9 11Z"/><circle cx="30" cy="26" r="10"/></svg><strong>Camera off</strong>Use a fixed mount facing forward.</div>
+</div>
+<div id="mask"></div>
+<p id="detection">Only Set empty view and Start analysis send camera images.</p>
+<div class="controls manual"><button id="start" class="main" disabled>Open camera</button><button id="reference" disabled>Set empty view</button></div>
+<label class="manual"><input type="checkbox" id="consent"><span id="privacy">Send frames to the local bench.</span></label>
+<div class="controls manual"><button id="analyze" class="main" disabled>Start analysis</button><button id="fixture" disabled>Try box test</button></div>
+<p id="hint"></p>
+</section>
+<section>
+<div class="row"><h2>USB sensors</h2><small id="usbState">Offline</small></div>
+<div class="controls manual"><button id="connect" class="main" disabled>Connect ESP32</button><button id="init" disabled>Initialize sensors</button></div>
+<p id="usbInfo">Use a USB-C data cable on the ESP32-S3 native USB port. Keep the motor battery off.</p>
+<label class="manual"><input type="checkbox" id="off"><span>The motor battery is disconnected. This is the bench board with the sensor initialization command.</span></label>
+<hr>
+<div class="row"><b>Forward · cm</b><small id="zones">0 / 16</small></div>
+<div id="grid"></div>
+<p id="timing">Mounted view • 180° correction • Unknown cells block guidance.</p>
+<div class="row"><b>Floor distance</b><strong id="floor">Unknown</strong></div>
+<button class="manual" id="calibrate" disabled>Measure flat floor</button>
+<p id="calState">Keep still over a flat surface for 15 consecutive readings.</p>
+<label class="manual"><input id="aligned" type="checkbox"><span>I verified that camera and sensor columns line up from the handle.</span></label>
+</section>
+</main>
+<footer>Bench observations only. The camera can veto a direction. It cannot measure the floor or fill missing depth readings. No motor commands are available.</footer>
+</body></html>
