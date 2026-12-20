@@ -63,14 +63,23 @@ body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:
 <p id="orientation">Waiting for phone orientation.</p>
 <div id="voiceNavigation" hidden>
 <p id="listening" role="status">Microphone off.</p>
+<p id="heard" aria-live="polite" hidden></p>
 <p id="destination">Say “Sarathi, navigate to the peach wall,” “Sarathi, status,” or “Sarathi, stop.”</p>
 </div>
 <p id="motorPreview" hidden></p>
+<p><a href="/rehearsal">Open campus rehearsal</a></p>
+<details><summary>Decision recording</summary>
+<button id="setHeading" type="button">Use current heading</button>
+<p id="headingStatus" role="status"></p>
+<p>Save the latest 300 decision inputs and results. The trace includes sensor readings and camera regions.</p>
+<button id="recordDecisions" type="button">Record decisions</button>
+</details>
 <div id="motorFixture" hidden>
 <p>Stand only. Secure the raised wheel, keep everyone clear and stay within reach of the AA pack cutoff.</p>
 <button id="testVoice" type="button" aria-describedby="voiceTestStatus">Test voice</button>
 <p id="voiceTestStatus" role="status">Test voice plays one phrase without moving the wheel.</p>
-<button id="fixtureEnable" type="button" aria-describedby="fixtureStatus">Run one stand pulse</button>
+<label><input id="fixtureReady" type="checkbox">Cane supported with limited travel, nobody holding it, area clear, and AA cutoff in reach.</label>
+<button id="fixtureEnable" type="button" aria-describedby="fixtureStatus">Start measured turn</button>
 <p id="fixtureStatus" role="status">Motor idle.</p>
 </div>
 </section>

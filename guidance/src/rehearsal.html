@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sarathi campus rehearsal</title>
+<style>
+body{margin:0;background:#101b23;color:#e9f2f5;font:1rem system-ui}
+main{max-width:42rem;margin:auto;padding:1.25rem}
+h1{margin:.5rem 0} section{border:1px solid #37505e;padding:1rem;margin:1rem 0;border-radius:.75rem}
+button,#command{font:inherit;padding:.55rem .7rem;border-radius:.4rem;margin:.2rem 0}
+button{color:#101b23;background:#a6e4da;border:0;cursor:pointer}
+button:disabled{opacity:.45;cursor:default} label{display:block;margin-bottom:.3rem}
+#command{background:#253b48;color:inherit;border:1px solid #53717e;width:12rem}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.25rem;max-width:22rem}
+.grid span{text-align:center;background:#244650;padding:.4rem;border-radius:.25rem}
+.grid .near{background:#854837}.quiet{color:#b5cad4} [hidden]{display:none!important}
+</style>
+<script defer src="/orientation.js"></script>
+<script defer src="/voice_commands.js"></script>
+<script defer src="/rehearsal.js"></script>
+</head>
+<body>
+<main>
+<h1>Campus rehearsal</h1>
+<p class="quiet">Simulated route, camera regions and ranges. This page has no motor connection.</p>
+<section>
+<label for="command">Destination command</label>
+<input id="command" value="Navigate to the library" autocomplete="off">
+<button id="start">Run route</button>
+<button id="voice">Enable speech</button>
+<button id="stop">Stop</button>
+<label id="mapOption" hidden><input id="useMap" type="checkbox"> Look up this destination using GPS and Amazon Location</label>
+<p id="listening" role="status"></p>
+</section>
+<section>
+<h2 id="phase">Ready</h2>
+<p id="cue" aria-live="polite">Start with a campus destination.</p>
+<p id="turn">Motor simulation idle</p>
+<button id="advance" disabled>Next route segment</button>
+<button id="sample" hidden>Simulate next heading reading</button>
+<button id="sense" hidden>Use phone heading</button>
+<p id="heading" role="status"></p>
+</section>
+<section id="evidence" hidden>
+<h2>Route and sensor evidence</h2>
+<p id="scan"></p>
+<p id="floor"></p>
+<div class="grid" id="ranges" aria-label="Forward grid in centimetres"></div>
+<p id="decision"></p>
+<button id="review" hidden>Review obstacle with vision model</button>
+<p id="modelReview" role="status"></p>
+</section>
+</main>
+</body>
+</html>

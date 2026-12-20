@@ -63,7 +63,7 @@ class CorridorTest(unittest.TestCase):
                              {"name": "Chair", "left": .3, "right": .45}]
         cue, _ = decide(sample, camera, [], 10010)
         self.assertEqual(cue["corridor_context"]["cause"], "chair_ahead")
-        camera["blocked"] = [False]*4
+        camera["objects"] = []
         cue, _ = decide(sample, camera, [], 10010)
         self.assertEqual(cue["corridor_context"]["cause"], "range_ahead")
 
@@ -82,7 +82,45 @@ class CorridorTest(unittest.TestCase):
         cue, state = decide(packet, camera, [], 10010)
         self.assertEqual(cue["reason"], "corridor_blocked")
         self.assertNotIn("corridor", cue)
-        self.assertFalse(state)
+        self.assertNotIn("lane", state[-1])
+
+    def test_partial_chair_view_can_only_request_a_scan(self):
+        packet, camera = frame(10000, columns=(2000, 800, 750, 850),
+                               blocked=[False, True, True, True])
+        camera["objects"] = [{"name": "Chair", "left": .28, "right": .95}]
+        cue, _ = decide(packet, camera, [], 10010)
+        self.assertEqual(cue["action"], "HOLD")
+        self.assertEqual(cue["corridor_context"]["cause"], "chair_ahead")
+        self.assertNotIn("corridor", cue)
+        self.assertEqual(cue["scan_turn_deg"], -15)
+
+    def test_camera_region_without_near_range_does_not_steer(self):
+        history = []
+        for at in (10000, 10500):
+            packet, camera = frame(at, yaw=359, blocked=[True, True, False, False])
+            camera["objects"] = [{"name": "Chair", "left": .05, "right": .45}]
+            cue, history = decide(packet, camera, history, at + 10)
+        self.assertEqual(cue["path_state"], "open")
+        self.assertEqual(cue["corridor"]["turn_deg"], 0)
+
+    def test_near_region_spanning_adjacent_column_makes_side_uncertain(self):
+        packet, camera = frame(10000, columns=(850, 800, 2300, 2200))
+        camera["objects"] = [{"name": "Chair", "left": .28, "right": .69}]
+        cue, _ = decide(packet, camera, [], 10010)
+        self.assertEqual(cue["corridor_evidence"]["lane_states"], ["blocked", "blocked", "uncertain"])
+        self.assertNotIn("corridor", cue)
+
+    def test_heading_persists_through_an_unknown_view_and_can_be_reset(self):
+        _, state = self.step(10000, yaw=359)
+        packet, camera = frame(10400, yaw=25)
+        cue, state = decide(packet, None, state, 10410)
+        self.assertEqual(cue["path_state"], "uncertain")
+        cue, state = decide(packet, camera, state, 10410)
+        self.assertEqual(cue["reason"], "route_needs_rescan")
+        packet["intended_heading_deg"] = 25
+        cue, _ = decide(packet, camera, state, 10410)
+        self.assertEqual(cue["reason"], "corridor_confirming")
+        self.assertEqual(cue["corridor_evidence"]["intended_bearing_deg"], 25)
 
     def test_floor_camera_and_orientation_veto(self):
         cases = [
