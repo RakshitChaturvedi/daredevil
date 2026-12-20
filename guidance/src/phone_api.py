@@ -84,6 +84,8 @@ def dispatch(method, path, headers, data, backend, token_hash):
                       path_pose=body.get("path_pose"),
                       gps_tracking=body.get("gps_tracking") is True,
                       gps_goal=body.get("gps_goal"),
+                      indoor_tracking=body.get("indoor_tracking") is True,
+                      indoor_distance_m=body.get("indoor_distance_m"),
                       manual_scan=True,
                       baseline_mm=body.get("baseline_mm"), floor=body.get("floor"),
                       front={**front, "raw_mm": front["raw_mm"][::-1]})

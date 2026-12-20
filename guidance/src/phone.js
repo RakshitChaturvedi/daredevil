@@ -8,12 +8,14 @@ const ctx=raw.getContext("2d");
 const scanId=()=>crypto.randomUUID().replaceAll("-","");
 const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
 const mode=new URLSearchParams(location.search).get("mode");
-const indoorMode=mode==="indoor-camera";
-const cameraOnly=mode==="gps-camera"||indoorMode;
+const indoorMode=mode==="indoor-camera"||mode==="indoor-hardware-local";
+const localHardware=mode==="gps-hardware-local"||mode==="indoor-hardware-local";
+const cameraOnly=mode==="gps-camera"||mode==="indoor-camera";
+const privateLocal=cameraOnly||localHardware;
 const indoorPlan=new IndoorPlan();
 let indoorSelect="start",indoorRemaining=null,indoorPaused=false;
-const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||cameraOnly;
-const gpsMode=mode==="gps"||mode==="gps-camera";
+const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||privateLocal;
+const gpsMode=mode==="gps"||mode==="gps-camera"||mode==="gps-hardware-local";
 const gpsNavigator=new GpsNavigator();
 let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
 const fixtureMode=!voiceMode&&mode==="motor-stand";
@@ -427,7 +429,7 @@ async function unlock(token=$("token").value.trim()){
     backend=info.backend;local=backend==="Local comparison";
     $("gate").hidden=true;
     say("backend",backend);
-    say("privacy",cameraOnly?"Camera frames are analyzed locally on the laptop.":local?"Send snapshots to the laptop for this stationary test.":"Send camera frames to AWS Rekognition for billable analysis.");
+    say("privacy",privateLocal?"Camera frames are analyzed locally on the laptop.":local?"Send snapshots to the laptop for this stationary test.":"Send camera frames to AWS Rekognition for billable analysis.");
     say("hint",local?"Set the empty view with the box removed. Start analysis and introduce the box without moving the camera.":"Camera analysis runs automatically while the page is visible.");
     if(!navigator.usb)say("usbInfo","WebUSB unavailable. Open in Android Chrome on localhost or HTTPS.");
     controls();
@@ -609,6 +611,7 @@ function lineReceived(line){
   else hold("Waiting for a paired decision.");
   // Let AWS evaluate each available sensor pair independently of camera inference.
   // The guide still withholds directions when the camera is unavailable or invalid.
+  if(localHardware&&!navigating)return;
   if(!analyzing||!floor||floor.timing!==timing||part.now-floor.now>150||usbBusy)return;
   const revision=++permissionEpoch;
   const level=pose&&mountPitch!==null?Math.abs(pose.pitch-mountPitch)<=8:mountPitch===null;
@@ -624,21 +627,22 @@ function lineReceived(line){
     sample.gps_goal=goal?{...goal,at_ms:Math.round(goal.at_ms+offset)}:null;
     sample.orientation_available=!!pose&&performance.now()-orientationAt<=500;
   }
-  if(pathMode||trackingDetour){
+  if(indoorMode){sample.indoor_tracking=true;sample.indoor_distance_m=indoorPlan.length;}
+  if(pathMode||trackingDetour||indoorMode){
     sample.path_tracking=true;
     sample.path_pose=pathTracker.snapshot(sent,now());
   }
   usbBusy=true;
   post("guide",sample).then(result=>{
     if(revision!==permissionEpoch)return;
-    if((pathMode||trackingDetour)&&(!pathTracker.snapshot(performance.now(),now()).valid||pathTracker.steps!==stepCount)){
+    if((pathMode||trackingDetour||indoorMode)&&(!pathTracker.snapshot(performance.now(),now()).valid||pathTracker.steps!==stepCount)){
       return pathHold("Position changed. Waiting for fresh path guidance.");
     }
     if(pose&&Math.abs(headingDelta(pose.yaw,sample.yaw_deg))>4){
       showTurn(null);
       return hold("Checking the new direction.");
     }
-    say("timing","Grid "+(gap?(1000/gap).toFixed(1)+" Hz":"live")+" · AWS decision "+Math.round(performance.now()-sent)+" ms");
+    say("timing","Grid "+(gap?(1000/gap).toFixed(1)+" Hz":"live")+(localHardware?" · Local decision ":" · AWS decision ")+Math.round(performance.now()-sent)+" ms");
     const columns=Array.from({length:4},(_,i)=>{
       const ranges=row.raw_mm.filter((range,j)=>j%4===3-i&&valid(range));
       return ranges.length?Math.min(...ranges):null;
@@ -706,7 +710,7 @@ const usbFilter={vendorId:0x303a,productId:0x1001};
 async function connectCloud(fromTap){
   if(starting||document.hidden)return;
   const token=$("token").value.trim()||sessionStorage.getItem(phoneAccessKey)||"";
-  if(!token&&!cameraOnly){$("gate").hidden=false;return;}
+  if(!token&&!privateLocal){$("gate").hidden=false;return;}
   starting=true;
   $("unlock").disabled=true;
   try{
@@ -725,6 +729,7 @@ async function connectCloud(fromTap){
     sessionStorage.setItem(phoneAccessKey,token);
     $("token").value="";
     if(voiceMode)$("token").hidden=true;
+    if(privateLocal&&backend!=="Local YOLO11n camera test")throw Error("Open the dedicated local test server.");
     if(!cameraOnly){
     if(!navigator.usb)throw Error("Open this page in Android Chrome to connect the ESP32.");
     const devices=await navigator.usb.getDevices();
@@ -733,10 +738,10 @@ async function connectCloud(fromTap){
     if(!device)throw Error("Tap Connect to grant access to the USB ESP32.");
     $("consent").checked=true;
     $("off").checked=true;
-    $("aligned").checked=true;
+    $("aligned").checked=!localHardware;
     voice="speechSynthesis" in window;
     if(!usb?.live){
-      const saved=Number(sessionStorage.getItem(floorKey));
+      const saved=localHardware?NaN:Number(sessionStorage.getItem(floorKey));
       if(saved>=100&&saved<=2000){
         baseline=saved;
         say("calState","Saved floor baseline "+saved/10+" cm");
@@ -747,7 +752,7 @@ async function connectCloud(fromTap){
       if(!await connectUSB(device))throw Error("Tap Connect to retry USB. Check the ESP32 cable.");
       const port=usb;
       setTimeout(async()=>{
-        if(usb!==port||!port?.live||hasStream)return;
+        if(localHardware||usb!==port||!port?.live||hasStream)return;
         try{await port.initialize(()=>usb===port&&!hasStream&&!document.hidden);}
         catch(e){if(usb===port)say("usbInfo",e.message);}
       },1200);
@@ -875,7 +880,7 @@ if(voiceMode){
   say("modeLabel","VOICE NAVIGATION");
   say("benchFooter","Corridor observations only. Keep motor power off.");
   say("accessHelp","Allow Android Chrome to use the camera, microphone, and ESP32. Camera frames go to AWS. Speech recognition may use Chrome’s online speech service.");
-  for(const section of document.querySelectorAll(".diagnostics"))section.setAttribute("inert","");
+  if(!localHardware)for(const section of document.querySelectorAll(".diagnostics"))section.setAttribute("inert","");
   voiceControl=new CaneVoice(message=>{
     say("listening",message);
     if(message.startsWith("Microphone permission needed")){
@@ -956,11 +961,11 @@ if(fixtureMode){
   };
   window.addEventListener("blur",()=>releaseFixture());
 }
-if(cameraOnly){
+if(privateLocal){
   $("gate").hidden=false;$("token").hidden=true;
   $("unlock").onclick=()=>connectCloud(true);
-  document.body.classList.add("camera-test");
-  say("accessHelp",indoorMode?"Allow rear camera, microphone and motion access. Stand at the marked start and face the destination. No GPS or ESP32 is required.":"Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
+  document.body.classList.add(localHardware?"hardware-test":"camera-test");
+  say("accessHelp",localHardware?"Connect ESP32 with a USB-C data/OTG cable. Keep motor battery disconnected. Verify floor calibration and sensor alignment.":indoorMode?"Allow rear camera, microphone and motion access. Stand at the marked start and face the destination. No GPS or ESP32 is required.":"Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
 }else if(autoMode){
   if(sharedAccess||sessionStorage.getItem(phoneAccessKey)){
     $("gate").hidden=true;
@@ -1042,6 +1047,7 @@ function selectGps(index){
   planGps(gpsPlaces[index],false);
 }
 async function planGps(place,reroute){
+  if(localHardware&&!reroute&&(!usb?.live||!hasStream||!baseline||!$("aligned").checked||latestFloor?.timing!=="device")){say("gpsStatus","Wait for schema 2 USB readings, floor calibration and alignment confirmation.");return;}
   const epoch=++gpsEpoch;gpsPlanning=true;navigating=false;permissionEpoch++;
   pendingTurn=turnTarget=completedTurn=null;
   if(!reroute)pathTracker.reset();
@@ -1066,7 +1072,8 @@ if(gpsMode){
   $("gpsControls").hidden=false;
   $("gpsSearch").onclick=searchGps;$("gpsStop").onclick=()=>{stopGps();speak("Navigation stopped.");};
   $("gpsDestination").onkeydown=event=>{if(event.key==="Enter")searchGps();};
-  say("modeLabel",cameraOnly?"PHONE-ONLY GPS / CAMERA TEST":"GPS ROUTE TEST");say("destination","Enter a destination or say Sarathi, navigate to a place.");
+  say("modeLabel",localHardware?"LOCAL GPS / SENSOR / CV TEST":cameraOnly?"PHONE-ONLY GPS / CAMERA TEST":"GPS ROUTE TEST");say("destination","Enter a destination or say Sarathi, navigate to a place.");
+  if(localHardware)say("unlock","Connect ESP32 and camera");
   if(cameraOnly){say("benchFooter","Camera-only experiment. No distance, floor or motor measurements. Use sighted supervision.");say("unlock","Start camera test");}
 }
 
@@ -1125,6 +1132,7 @@ async function startIndoor(){
   if(indoorPaused){speak("Say Sarathi resume navigation, or stop the existing route first.");return;}
   if(navigating){speak("Indoor route already active.");return;}
   if(indoorPlan.length<.5||indoorPlan.length>9){say("indoorStatus","Select different start and destination points.");speak("Mark two different points on the grid.");return;}
+  if(localHardware&&(!usb?.live||!hasStream||!baseline||!$("aligned").checked||latestFloor?.timing!=="device")){say("indoorStatus","Wait for schema 2 USB readings, floor calibration and alignment confirmation.");return;}
   if(!media||!analyzing){say("indoorStatus","Start the camera test first.");speak("Start the camera test first.");return;}
   try{
     if(typeof window.DeviceMotionEvent?.requestPermission==="function"&&await window.DeviceMotionEvent.requestPermission()!=="granted")throw Error("Motion permission required.");
@@ -1141,8 +1149,8 @@ if(indoorMode){
   $("indoorSetStart").onclick=()=>selectIndoor("start");$("indoorSetDestination").onclick=()=>selectIndoor("destination");
   $("indoorStart").onclick=startIndoor;$("indoorPause").onclick=()=>indoorPaused?resumeIndoor():pauseIndoor();$("indoorStop").onclick=()=>{stopIndoor();speak("Indoor route stopped.");};
   $("indoorMap").onclick=event=>{if(navigating||indoorPaused)return;const box=event.currentTarget.getBoundingClientRect();if(indoorPlan.setPoint(indoorSelect,(event.clientX-box.left)*6/box.width,(event.clientY-box.top)*6/box.height)){if(indoorSelect==="start")indoorSelect="destination";drawIndoorMap();say("indoorStatus",indoorPlan.start&&indoorPlan.destination?"Stand at the green point, face the red point, then start indoor route.":"Tap the grid to mark the destination.");}};
-  say("modeLabel","INDOOR CAMERA / LOCAL ROUTE TEST");say("unlock","Start camera test");
+  say("modeLabel",localHardware?"INDOOR SENSOR / CV TEST":"INDOOR CAMERA / LOCAL ROUTE TEST");say("unlock",localHardware?"Connect ESP32 and camera":"Start camera test");
   say("destination","Say Sarathi mark start, mark destination, start indoor navigation, status, pause, resume, or stop.");
-  say("benchFooter","Indoor camera-only experiment. Mark a real floor distance. Estimated position may drift. Use sighted supervision.");
+  say("benchFooter",localHardware?"Indoor sensor and CV experiment. Keep motor disconnected. Use sighted supervision.":"Indoor camera-only experiment. Mark a real floor distance. Estimated position may drift. Use sighted supervision.");
   drawIndoorMap();
 }

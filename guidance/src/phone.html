@@ -32,6 +32,7 @@ label{display:flex;gap:9px;align-items:start;font-size:13px}input[type=checkbox]
 footer{padding:16px 0 32px}#stop{background:#ffe5df;color:#8e311f}
 [hidden]{display:none!important}#note{color:#943c20}
 body.cloud .manual{display:none!important}
+body.cloud.hardware-test .manual{display:revert!important}
 body.voice-app main{grid-template-columns:1fr;max-width:520px}
 body.voice-app header,body.voice-app footer{max-width:520px}
 body.voice-app #backend,body.voice-app #motorPreview,body.voice-app #motorFixture{display:none!important}
@@ -42,7 +43,7 @@ body.voice-app #listening{color:#a1edda;font-size:15px}
 body.voice-app #destination{margin-top:6px}
 body.voice-app .diagnostics{position:fixed;inset:auto auto 0 0;width:1px;height:1px;
   overflow:hidden;opacity:0;pointer-events:none;padding:0;border:0}
-body.voice-app.camera-test #cameraPanel{position:static;width:auto;height:auto;opacity:1;pointer-events:auto;padding:14px;overflow:visible}
+body.voice-app.hardware-test .diagnostics,body.voice-app.camera-test #cameraPanel{position:static;width:auto;height:auto;opacity:1;pointer-events:auto;padding:14px;overflow:visible}
 @media(max-width:740px){main{grid-template-columns:1fr;gap:12px}section{padding:14px}button{font-size:14px}header strong{font-size:20px}header{padding:12px 0}}
 </style>
 <script src="/usb.js" defer></script><script src="/orientation.js" defer></script><script src="/path_tracker.js" defer></script><script src="/gps_navigation.js" defer></script><script src="/indoor_navigation.js" defer></script><script src="/voice_commands.js" defer></script><script src="/phone.js" defer></script>

@@ -2,6 +2,7 @@
 
 from vision import number
 from path_recovery import route_target, gps_target
+from indoor_route import indoor_target
 
 # Synthetic calibration, in degrees, millimetres and milliseconds.
 COLUMN = 15
@@ -161,8 +162,11 @@ def observe_corridor(sample, camera, history, now):
         return cue, []
 
     gps_tracking = sample.get("gps_tracking") is True
-    tracking = sample.get("path_tracking") is True or gps_tracking
-    if gps_tracking:
+    indoor_tracking = sample.get("indoor_tracking") is True
+    tracking = sample.get("path_tracking") is True or gps_tracking or indoor_tracking
+    if indoor_tracking:
+        route, tracking_problem = indoor_target(sample, camera, now, delta)
+    elif gps_tracking:
         route, tracking_problem = gps_target(sample, camera, now, delta)
     else:
         route, tracking_problem = route_target(sample, now, delta) if tracking else (None, None)
@@ -177,6 +181,16 @@ def observe_corridor(sample, camera, history, now):
              for i in range(3)]
     at, yaw = sample["at_ms"], sample["yaw_deg"]
     previous = history[-1] if history and history[-1].get("mode") == "corridor" else {}
+    if indoor_tracking and route["near_destination"]:
+        current = {"mode": "corridor", "arrival": True, "at": at, "camera_at": camera["at_ms"]}
+        cue = hold("indoor_arrival_confirming")
+        cue["path"] = {**route, "phase": "arrival_confirming"}
+        if previous.get("arrival") and 0 < current["camera_at"]-previous["camera_at"] <= 2000:
+            cue["reason"] = "indoor_arrived"
+            cue["path"]["phase"] = "arrived"
+        return cue, [current]
+    if previous.get("arrival"):
+        previous = {}
     heading_goal = previous.get("goal")
     if not heading(heading_goal) or at - previous.get("goal_at", 0) > SWEEP_AGE:
         heading_goal = yaw

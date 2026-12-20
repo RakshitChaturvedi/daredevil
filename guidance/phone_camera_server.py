@@ -18,7 +18,7 @@ from camera_route import camera_route
 from gps_route import point
 from phone_api import ASSETS, LIMIT, dispatch, response
 from service import clock
-from engine import CAMERA_AGE, hold
+from engine import CAMERA_AGE, decide, hold
 
 
 class LocalVision:
@@ -90,6 +90,26 @@ class PhoneCameraBench:
             state["history"]=history
             return cue
 
+    def sensor(self,sample):
+        with self.lock:
+            state=self.state(sample["scan"])
+            at=sample.get("at_ms")
+            if type(at) is not int or at<=state.get("sensor_at",-1) or at>clock():
+                return hold("out_of_order")
+            state["sensor_at"]=at
+            result,history=decide(sample,state.get("camera"),state.get("sensor_history",[]),clock())
+            if history:
+                front,floor=sample["front"],sample["floor"]
+                old=state.get("sensor_last")
+                if old and (front["session"]!=old[0] or floor["seq"]<=old[1] or floor["tick_ms"]<=old[2]):
+                    state["sensor_history"]=[]
+                    return hold("out_of_order")
+                state["sensor_last"]=(front["session"],front["seq"],front["tick_ms"])
+            state["sensor_history"]=history
+            if result.get("corridor") and clock()>=result["corridor"]["expires_ms"]:
+                return hold("expired")
+            return result
+
     def route(self,body):
         origin=point(body.get("origin"));headers={"Authorization":self.key}
         action=body.get("action")
@@ -131,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not re.fullmatch(r"[a-f0-9]{32}",str(body.get("scan",""))):raise ValueError("Invalid scan")
                     value=self.server.bench.guide(body)
                 result=response(200,value)
-            elif path in ASSETS or path in ("/api/status","/api/vision"):
+            elif path in ASSETS or path in ("/api/status","/api/vision","/api/guide"):
                 result=dispatch(self.command,path,headers,data,self.server.bench,None)
             else:result=response(404,{})
         except (ValueError,KeyError,TypeError):result=response(400,{"error":"Invalid or unavailable route request."})
