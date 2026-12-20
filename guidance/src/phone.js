@@ -20,6 +20,7 @@ const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||priv
 const gpsMode=mode==="gps"||mode==="gps-camera"||mode==="gps-hardware-local"||mode==="gps-ble-local"||mode==="gps-relay-local";
 const gpsNavigator=new GpsNavigator();
 let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
+let routeProvider=new URLSearchParams(location.search).get("maps")==="google"?"google":"heigit";
 const fixtureMode=!voiceMode&&mode==="motor-stand";
 const corridorMode=fixtureMode||voiceMode||mode==="corridor"||mode==="path";
 const pathMode=!fixtureMode&&mode==="path";
@@ -1059,7 +1060,7 @@ async function searchGps(){
   say("gpsStatus","Getting precise location and finding destinations.");
   try{
     const fix=await gpsPosition();if(epoch!==gpsEpoch)return;
-    const result=await post("route",{action:"search",origin:[fix.lng,fix.lat],destination:query});
+    const result=await post("route",{action:"search",provider:routeProvider,origin:[fix.lng,fix.lat],destination:query});
     if(epoch!==gpsEpoch)return;
     gpsPlaces=result.places||[];
     if(!gpsPlaces.length){say("gpsStatus","No matching destination. Try a more specific name.");return;}
@@ -1084,7 +1085,7 @@ async function planGps(place,reroute){
   say("gpsStatus",reroute?"Updating the walking route.":"Calculating a pedestrian route.");hold("Waiting for route.");
   try{
     const fix=await gpsPosition();if(epoch!==gpsEpoch)return;
-    const route=await post("route",{action:"plan",origin:[fix.lng,fix.lat],destination:place.point});
+    const route=await post("route",{action:"plan",provider:routeProvider,origin:[fix.lng,fix.lat],destination:place.point,place_id:place.place_id});
     if(epoch!==gpsEpoch)return;
     const latest=usableFix(gpsFix,Date.now())?gpsFix:fix;
     gpsNavigator.setRoute(route,latest,Date.now());pathTracker.reset();
@@ -1100,6 +1101,8 @@ async function planGps(place,reroute){
 }
 if(gpsMode){
   $("gpsControls").hidden=false;
+  $("gpsProvider").value=routeProvider;$("gpsAttribution").hidden=routeProvider!=="google";
+  $("gpsProvider").onchange=()=>{stopGps();routeProvider=$("gpsProvider").value;$("gpsAttribution").hidden=routeProvider!=="google";};
   $("gpsSearch").onclick=searchGps;$("gpsStop").onclick=()=>{stopGps();speak("Navigation stopped.");};
   $("gpsDestination").onkeydown=event=>{if(event.key==="Enter")searchGps();};
   say("modeLabel",localHardware?"LOCAL GPS / SENSOR / CV TEST":cameraOnly?"PHONE-ONLY GPS / CAMERA TEST":"GPS ROUTE TEST");say("destination","Enter a destination or say Sarathi, navigate to a place.");

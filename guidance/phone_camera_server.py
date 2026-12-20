@@ -17,7 +17,8 @@ from PIL import Image, ImageStat
 
 sys.path.insert(0,str(Path(__file__).resolve().parent / "src"))
 from camera_route import camera_route
-from gps_route import point
+from gps_route import point, RouteUnavailable
+from google_route import google_request
 from phone_api import ASSETS, LIMIT, dispatch, response
 from service import clock
 from engine import CAMERA_AGE, decide, hold
@@ -85,8 +86,8 @@ class BleRelay:
 class PhoneCameraBench:
     name="Local YOLO11n camera test"
 
-    def __init__(self,vision,key):
-        self.vision=vision;self.key=key;self.lock=threading.Lock();self.scans={}
+    def __init__(self,vision,key,google_key=None):
+        self.vision=vision;self.key=key;self.google_key=google_key;self.lock=threading.Lock();self.scans={}
 
     def state(self,scan):
         now=clock()
@@ -143,6 +144,10 @@ class PhoneCameraBench:
             return result
 
     def route(self,body):
+        provider=body.get("provider","heigit")
+        if provider=="google":return google_request(body,self.google_key)
+        if provider!="heigit":raise ValueError("Unknown route provider")
+        if not self.key:raise RouteUnavailable("HeiGIT is not configured.")
         origin=point(body.get("origin"));headers={"Authorization":self.key}
         action=body.get("action")
         if action=="search":
@@ -189,8 +194,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path in ASSETS or path in ("/api/status","/api/vision","/api/guide"):
                 result=dispatch(self.command,path,headers,data,self.server.bench,None)
             else:result=response(404,{})
+        except RouteUnavailable as exc:result=response(422,{"error":str(exc)})
         except (ValueError,KeyError,TypeError):result=response(400,{"error":"Invalid or unavailable route request."})
-        except requests.RequestException as exc:result=response(503,{"error":f"HeiGIT routing unavailable ({exc.response.status_code if exc.response is not None else 'network'})."})
+        except requests.RequestException as exc:result=response(503,{"error":f"Routing provider unavailable ({exc.response.status_code if exc.response is not None else 'network'})."})
         except Exception:result=response(503,{"error":"Camera test service unavailable."})
         content=result["body"].encode();self.send_response(result["statusCode"])
         for k,v in result["headers"].items():self.send_header(k,v)
@@ -200,16 +206,19 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--port",type=int,default=8791);parser.add_argument("--weights",type=Path,required=True);parser.add_argument("--public-host",required=True);parser.add_argument("--ors-env-file",type=Path);parser.add_argument("--ble-python",type=Path)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--port",type=int,default=8791);parser.add_argument("--weights",type=Path,required=True);parser.add_argument("--public-host",required=True);parser.add_argument("--ors-env-file",type=Path);parser.add_argument("--ble-python",type=Path);parser.add_argument("--google-env-file",type=Path)
     args=parser.parse_args();key=os.environ.get("ORS_API_KEY")
     if not key and args.ors_env_file:
         key=next((line.split("=",1)[1].strip().strip('"').strip("'") for line in args.ors_env_file.read_text().splitlines() if line.startswith("ORS_API_KEY=")),None)
-    if not key:raise SystemExit("Configure ORS_API_KEY first.")
+    google_key=os.environ.get("GOOGLE_MAPS_API_KEY")
+    if not google_key and args.google_env_file:
+        google_key=next((line.split("=",1)[1].strip().strip('"').strip("'" ) for line in args.google_env_file.read_text().splitlines() if line.startswith("GOOGLE_MAPS_API_KEY=")),None)
+    if not key and not google_key:print("No route-provider keys configured; indoor modes remain available.",flush=True)
     vision=LocalVision(args.weights)
     # Warm the detector before accepting phone requests.
     vision.model.predict(Image.new("RGB",(416,416),"gray"),imgsz=416,device="cpu",verbose=False)
     with ThreadingHTTPServer(("127.0.0.1",args.port),Handler) as server:
-        server.bench=PhoneCameraBench(vision,key);server.public_host=args.public_host;server.relay=BleRelay(args.ble_python) if args.ble_python else None
+        server.bench=PhoneCameraBench(vision,key,google_key);server.public_host=args.public_host;server.relay=BleRelay(args.ble_python) if args.ble_python else None
         print(f"Phone-only GPS/CV server ready on 127.0.0.1:{args.port}",flush=True);server.serve_forever()
 
 if __name__=="__main__":main()

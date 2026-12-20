@@ -107,7 +107,7 @@ class GpsNavigator {
     const stepIndex=nextStepIndex===-1?steps.length-1:nextStepIndex;
     const step=steps[stepIndex];
     const stepDistance=Math.max(0,offsets[step.index]-along);
-    const crossing=steps.some(s=>crossingText(s.instruction)&&Math.abs(offsets[s.index]-along)<=Math.max(12,fix.accuracy));
+    const crossing=steps.some(s=>(crossingText(s.instruction)||/ROUNDABOUT|CROSSWALK/i.test(String(s.type||"")))&&Math.abs(offsets[s.index]-along)<=Math.max(12,fix.accuracy));
     return {bearing:targetBearing,reference_yaw:referenceYaw,cross_track_m:match.cross,accuracy_m:fix.accuracy,
       remaining_m:remaining,progress_m:along,instruction:step.instruction,step_index:stepIndex,step_distance_m:stepDistance,crossing,turn_uncertain:turnUncertain,at_ms:fix.timestamp};
   }
