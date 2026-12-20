@@ -1,17 +1,19 @@
 """Loopback-only Android bench server. No AWS calls, no motor output, no photo files."""
 
 import argparse
+import asyncio
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+import math
 from pathlib import Path
 import sys
 import threading
 
-from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageStat, UnidentifiedImageError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
-from engine import CAMERA_AGE, decide, hold
+from engine import CAMERA_AGE, decide, decision_trace, hold
 from phone_api import LIMIT, dispatch
 from service import clock
 
@@ -54,9 +56,74 @@ def compare(raw, reference, learn=False):
 class Bench:
     name = "Local comparison"
 
-    def __init__(self):
+    def __init__(self, *, model_review=False, maps=False):
         self.lock = threading.Lock()
         self.scans = {}
+        self.model_review = model_review
+        self.maps = maps
+
+    def map_rehearsal(self, body):
+        from navigation import NavigationRequest, RoutingError, WalkingProvider, _xy
+        from rehearsal import campus
+
+        async def calculate():
+            request = NavigationRequest(action="start", **{
+                key: body.get(key) for key in ("destination", "lat", "lng", "accuracy", "timestamp")
+            })
+            origin = request.fix()
+            destination = (request.destination or "").strip()
+            if not origin or not destination:
+                return {"status": "A recent, precise GPS fix and a destination are required."}
+            provider = WalkingProvider()
+            try:
+                places = await provider.search(destination, origin)
+                if not places:
+                    return {"status": "No matching destination. Include the campus and city."}
+                if len(places) != 1:
+                    return {"status": "Several places matched. Enter the full campus destination.",
+                            "choices": [place.label for place in places]}
+                route = await provider.route(origin, places[0])
+            except RoutingError as exc:
+                return {"status": str(exc)}
+            bearings = []
+            for a, b in zip(route.geometry, route.geometry[1:]):
+                east, north = _xy(a, b)
+                if math.hypot(east, north) >= 3:
+                    bearings.append(math.degrees(math.atan2(east, north)) % 360)
+            if not bearings:
+                return {"status": "The map returned no usable walking segment."}
+            first = bearings[0]
+            next_turn = next((angle for angle in bearings[1:]
+                              if abs((angle - first + 180) % 360 - 180) >= 20), first)
+            result = campus(first, body.get("side", "right"), next_turn)
+            result["map"] = {"destination": places[0].label, "distance_m": round(route.offsets[-1]),
+                             "first_instruction": route.steps[0].instruction,
+                             "segment_count": len(route.geometry)-1}
+            return result
+
+        return asyncio.run(calculate())
+
+    def review_rehearsal(self, side):
+        from model_review import VoiceVisionBrain, review
+        from rehearsal import confirmed
+
+        if side not in ("left", "right"):
+            raise ValueError("Unknown scene")
+        right = side == "right"
+        ranges = [780, 820, 2200, 2300]
+        box = (.05, .45) if right else (.55, .95)
+        step = confirmed(359, 359, ranges if right else ranges[::-1], box=box, with_trace=True)
+        image = Image.new("RGB", (512, 384), "#a5b6bd")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 145, 511, 383), fill="#778965")
+        draw.polygon(((190, 145), (322, 145), (511, 383), (0, 383)), fill="#bfc1be")
+        left, edge = (int(x * 512) for x in box)
+        draw.rounded_rectangle((left, 110, edge, 264), radius=12, fill="#644329")
+        draw.rectangle((left+5, 251, left+22, 340), fill="#533820")
+        draw.rectangle((edge-22, 251, edge-5, 340), fill="#533820")
+        jpeg = BytesIO()
+        image.save(jpeg, format="JPEG", quality=85)
+        return asyncio.run(review(VoiceVisionBrain(), jpeg.getvalue(), step["trace"]))
 
     def state(self, scan):
         now = clock()
@@ -95,8 +162,9 @@ class Bench:
             if at <= state.get("at", -1) or at > clock():
                 return hold("out_of_order")
             state["at"] = at
-            cue, history = decide(sample, state.get("camera"), state.get("history", []), clock())
-            if history:
+            camera, prior, decided_at = state.get("camera"), state.get("history", []), clock()
+            cue, history = decide(sample, camera, prior, decided_at)
+            if history and (not sample.get("corridor") or "corridor_evidence" in cue):
                 old = state.get("last")
                 f, g = sample["floor"], sample["front"]
                 if old and (g["session"] != old[0] or f["seq"] <= old[1] or f["tick_ms"] <= old[2]):
@@ -104,6 +172,8 @@ class Bench:
                     return hold("out_of_order")
                 state["last"] = (g["session"], g["seq"], g["tick_ms"])
             state["history"] = history
+            if sample.get("trace") is True:
+                cue["trace"] = decision_trace(sample, camera, prior, decided_at)
             return cue
 
 
@@ -139,8 +209,14 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--model-review", action="store_true",
+                        help="allow an explicit, billable rehearsal vision review")
+    parser.add_argument("--maps", action="store_true",
+                        help="allow an explicit, billable Amazon Location route preview")
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        server.bench = Bench()
+        if args.maps:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "voice_agent"))
+        server.bench = Bench(model_review=args.model_review, maps=args.maps)
         print(f"Sarathi phone bench http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()

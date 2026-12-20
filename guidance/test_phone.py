@@ -122,6 +122,21 @@ class Phone(unittest.TestCase):
             self.t += 350
             self.photo((40, 112, 228, 297))
 
+    def test_corridor_trace_replays_the_server_input(self):
+        from engine import decide
+        self.photo(reference=True)
+        self.t += 300
+        self.photo((40, 112, 228, 297))
+        packet, _ = inputs(0, self.t, [2100, 2100, 850, 800])
+        packet.update(scan=SCAN, timing="arrival", mode="corridor",
+                      orientation_available=True, trace=True)
+        response = self.post("guide", **packet)
+        trace = response.pop("trace")
+        self.assertNotIn("scan", trace["sample"])
+        self.assertEqual(trace["sample"]["front"]["raw_mm"], packet["front"]["raw_mm"][::-1])
+        replayed, _ = decide(trace["sample"], trace["camera"], trace["history"], trace["now_ms"])
+        self.assertEqual(replayed, response)
+
     def test_stationary_turn_with_plain_text_and_incomplete_depth(self):
         self.photo(reference=True)
         self.t+=200

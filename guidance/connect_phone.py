@@ -1,5 +1,6 @@
 """Interactive local-only Android 11+ pairing and port forwarding helper."""
 
+import argparse
 import ipaddress
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
-URL = "http://127.0.0.1:8790/"
+DEFAULT_PORT = 8790
 
 
 def find_adb():
@@ -32,10 +33,11 @@ def endpoint(text):
     return f"{ip}:{int(port)}"
 
 
-def running():
+def running(port=DEFAULT_PORT):
+    url = f"http://127.0.0.1:{port}/"
     try:
-        req = urllib.request.Request(URL+"api/status", data=b"{}", headers={
-            "Origin": URL[:-1], "Content-Type": "application/json", "X-Sarathi": "bench"})
+        req = urllib.request.Request(url+"api/status", data=b"{}", headers={
+            "Origin": url[:-1], "Content-Type": "application/json", "X-Sarathi": "bench"})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req,timeout=2) as res:
             return b"Local comparison" in res.read(512)
@@ -43,7 +45,7 @@ def running():
         return False
 
 
-def main():
+def main(port=DEFAULT_PORT):
     adb = find_adb()
     if not adb:
         print("Get the Windows platform-tools ZIP from https://developer.android.com/tools/releases/platform-tools")
@@ -58,24 +60,26 @@ def main():
     subprocess.run([adb, "connect", device], check=True)
     server = None
     forwarded = False
+    binding = f"tcp:{port}"
     try:
         subprocess.run([adb, "-s", device, "get-state"], check=True)
-        if not running():
-            server = subprocess.Popen([sys.executable, "-B", str(ROOT / "phone_server.py")])
+        if not running(port):
+            server = subprocess.Popen([sys.executable, "-B", str(ROOT / "phone_server.py"),
+                                       "--port", str(port)])
             for _ in range(30):
-                if running():
+                if running(port):
                     break
                 time.sleep(.2)
             else:
-                raise RuntimeError("Local server did not start. Check Pillow installation and port 8790.")
-        subprocess.run([adb, "-s", device, "reverse", "--no-rebind", "tcp:8790", "tcp:8790"], check=True)
+                raise RuntimeError(f"Local server did not start. Check Pillow installation and port {port}.")
+        subprocess.run([adb, "-s", device, "reverse", "--no-rebind", binding, binding], check=True)
         forwarded = True
-        print("Open in Android Chrome:", URL)
+        print("Open in Android Chrome:", f"http://127.0.0.1:{port}/")
         print("Use Stop all on the page when finished. Turn off Wireless debugging after disconnecting.")
         input("Press Enter here to remove this forward and disconnect > ")
     finally:
         if forwarded:
-            subprocess.run([adb, "-s", device, "reverse", "--remove", "tcp:8790"])
+            subprocess.run([adb, "-s", device, "reverse", "--remove", binding])
         subprocess.run([adb, "disconnect", device])
         if server is not None and server.poll() is None:
             server.terminate()
@@ -84,8 +88,13 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("Use a port from 1 to 65535")
     try:
-        sys.exit(main())
+        sys.exit(main(args.port))
     except (EOFError, KeyboardInterrupt):
         sys.exit("Bench connection cancelled.")
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:

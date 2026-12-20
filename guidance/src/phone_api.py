@@ -12,7 +12,10 @@ import service
 from engine import heading, hold
 
 ASSETS = {"/": "phone.html", "/usb.js": "usb.js", "/orientation.js": "orientation.js",
-          "/voice_commands.js": "voice_commands.js", "/phone.js": "phone.js"}
+          "/voice_commands.js": "voice_commands.js", "/phone.js": "phone.js",
+          "/fixture": "fixture.html", "/fixture.js": "fixture.js",
+          "/fixture/steer": "phone.html", "/rehearsal": "rehearsal.html",
+          "/rehearsal.js": "rehearsal.js"}
 LIMIT = 450_000
 HEADERS = {
     "cache-control": "no-store",
@@ -32,8 +35,9 @@ def response(code, value, mime="application/json"):
 def dispatch(method, path, headers, data, backend, token_hash):
     if method == "GET" and path in ASSETS:
         text = Path(__file__).with_name(ASSETS[path]).read_text(encoding="utf8")
-        return response(200, text, "text/html" if path == "/" else "text/javascript")
-    if method != "POST" or path not in ("/api/status", "/api/vision", "/api/guide"):
+        return response(200, text, "text/html" if ASSETS[path].endswith(".html") else "text/javascript")
+    if method != "POST" or path not in (
+            "/api/status", "/api/vision", "/api/guide", "/api/rehearsal", "/api/rehearsal-review"):
         return response(404, {})
     if headers.get("x-sarathi") != "bench" or not headers.get("content-type","").startswith("application/json"):
         return response(403, {})
@@ -51,9 +55,20 @@ def dispatch(method, path, headers, data, backend, token_hash):
         return response(413, {})
     try:
         body = json.loads(data)
+        if path == "/api/rehearsal" and isinstance(body, dict):
+            if body.get("use_map") is True:
+                if not getattr(backend, "maps", False):
+                    return response(403, {"status": "The local server's map option is disabled."})
+                return response(200, backend.map_rehearsal(body))
+            from rehearsal import campus
+            return response(200, campus(body.get("bearing_deg", 359), body.get("side", "right")))
+        if path == "/api/rehearsal-review" and isinstance(body, dict):
+            if not getattr(backend, "model_review", False):
+                return response(403, {"status": "model_review_disabled"})
+            return response(200, backend.review_rehearsal(body.get("side", "right")))
         if not isinstance(body, dict) or not re.fullmatch("[a-f0-9]{32}", str(body.get("scan", ""))):
             return response(400, {})
-        # Never accept synthetic replay requests or steering inputs from the phone.
+        # Synthetic replay is separate from this live sensor endpoint.
         common = dict(scan="phone_" + body["scan"], yaw_deg=body.get("yaw_deg", 0),
                       at_ms=body["at_ms"])
         if type(common["at_ms"]) is not int or not heading(common["yaw_deg"]):
@@ -72,7 +87,8 @@ def dispatch(method, path, headers, data, backend, token_hash):
                       arrival_only=body.get("timing") != "device",
                       corridor=body.get("mode") == "corridor",
                       orientation_available=body.get("orientation_available") is True,
-                      manual_scan=True,
+                      intended_heading_deg=body.get("intended_heading_deg"),
+                      manual_scan=True, trace=body.get("trace") is True,
                       baseline_mm=body.get("baseline_mm"), floor=body.get("floor"),
                       front={**front, "raw_mm": front["raw_mm"][::-1]})
         result = backend.sensor(sample)
@@ -115,7 +131,7 @@ def gateway(event, allowed):
 
 def guide_entry(event, context):
     if "requestContext" in event:
-        return gateway(event, {*ASSETS, "/api/status", "/api/guide"})
+        return gateway(event, {*ASSETS, "/api/status", "/api/guide", "/api/rehearsal"})
     return service.guide(event, context)
 
 

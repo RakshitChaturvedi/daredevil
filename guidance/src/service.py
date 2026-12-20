@@ -7,7 +7,7 @@ import os
 import re
 import time
 
-from engine import decide, heading, hold, CAMERA_AGE
+from engine import CAMERA_AGE, decide, decision_trace, heading, hold
 from vision import summarize
 
 
@@ -76,9 +76,10 @@ def guide(event, context):
         at = event["at_ms"]
         if type(at) is not int or at > clock() or at <= state.get("at", -1):
             return hold("out_of_order")
-        result, history = decide(event, camera, state.get("history", []), clock())
+        prior, decided_at = state.get("history", []), clock()
+        result, history = decide(event, camera, prior, decided_at)
         state_new = dict(at=at, history=history)
-        if history:
+        if history and (not event.get("corridor") or "corridor_evidence" in result):
             front, floor = event["front"], event["floor"]
             if ("boot" in state and (state["boot"] != front["session"]
                     or floor["seq"] <= state["seq"] or floor["tick_ms"] <= state["tick"])):
@@ -105,6 +106,8 @@ def guide(event, context):
             return hold("expired")
         if result.get("corridor") and clock() >= result["corridor"]["expires_ms"]:
             return hold("expired")
+        if event.get("trace") is True:
+            result["trace"] = decision_trace(event, camera, prior, decided_at)
         return result
     except Exception:
         return hold("unavailable")

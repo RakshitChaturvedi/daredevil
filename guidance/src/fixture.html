@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sarathi motor fixture</title>
+<style>
+body{margin:auto;max-width:35rem;padding:24px;background:#eef4f2;color:#173638;font:1rem/1.5 system-ui,sans-serif}
+h1{font-size:1.8rem}
+section{background:white;border:1px solid #cbdbd5;border-radius:1rem;padding:1rem;margin:1rem 0}
+button,input{font:inherit;margin:.25rem;padding:.65rem}
+button{background:#006652;color:white;border:0;border-radius:.5rem}
+button:disabled{opacity:.45}
+label{display:block}
+[hidden]{display:none!important}
+</style>
+<script src="/usb.js" defer></script>
+<script src="/fixture.js" defer></script>
+</head>
+<body>
+<main>
+<h1>Sarathi motor fixture</h1>
+<p>Keep the AA pack off while connecting. Support the cane with a fixture that limits its travel. Nobody should hold it during a pulse.</p>
+<section id="connectPanel">
+<input id="access" type="password" aria-label="Access token" placeholder="Access token">
+<button id="connect">Connect ESP32</button>
+</section>
+<section id="pulsePanel" hidden>
+<label><input type="checkbox" id="ready">Cane supported, area clear, AA pack on, cutoff in reach, and I’m watching.</label>
+<button id="fwd" disabled>Pulse FWD</button>
+<button id="rev" disabled>Pulse REV</button>
+<button id="cancel" disabled>Cancel pulse</button>
+</section>
+<p id="status" role="status">Waiting for USB.</p>
+</main>
+</body>
+</html>

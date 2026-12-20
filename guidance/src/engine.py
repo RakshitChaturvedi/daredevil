@@ -148,61 +148,123 @@ def decide(sample, camera, history, now):
     return cues, recent
 
 
+def decision_trace(sample, camera, history, now):
+    return {"sample": {key: sample[key] for key in (
+                "at_ms", "yaw_deg", "baseline_mm", "aligned", "arrival_only",
+                "corridor", "orientation_available", "intended_heading_deg", "manual_scan", "floor", "front")
+                if key in sample},
+            "camera": camera, "history": history, "now_ms": now}
+
+
+def corridor_columns(grid, camera):
+    """Fuse aligned horizontal regions with forward range in the handle view."""
+    ranges = [grid[i::4] for i in range(4)]
+    nearest = [min((value for value in col if mm(value)), default=None) for col in ranges]
+    states = ["blocked" if distance is not None and distance < OPEN
+              else "open" if all(map(mm, col)) else "uncertain"
+              for col, distance in zip(ranges, nearest)]
+    regions = list(camera.get("objects", []))
+    regions.extend({"name": "", "left": (cell % 4) / 4, "right": (cell % 4 + 1) / 4}
+                   for cell in camera.get("tiles", []))
+    contacts = [set() for _ in range(4)]
+    uncertain = set()
+    for region in regions:
+        if not isinstance(region, dict):
+            continue
+        left, right, name = (region.get(key) for key in ("left", "right", "name"))
+        if not (number(left) and number(right) and 0 <= left < right <= 1 and isinstance(name, str)):
+            continue
+        overlap = [min(right, (i+1)/4) - max(left, i/4) for i in range(4)]
+        near = [i for i in range(4) if overlap[i] > 0 and states[i] == "blocked"]
+        for i in near:
+            contacts[i].add(name.casefold())
+        # A near return can belong to this region based on horizontal alignment.
+        # Substantial overlap into the next column makes that edge ambiguous:
+        # its long returns may be background behind the object.
+        uncertain.update(i for i in range(4) if states[i] == "open"
+                         and overlap[i] >= .125 and any(abs(i-j) == 1 for j in near))
+    for i in uncertain:
+        states[i] = "uncertain"
+    return nearest, states, contacts
+
+
 def observe_corridor(sample, camera, history, now):
-    """Identify currently observed openings. Keep all phone corridor runs on HOLD."""
-    if sample.get("orientation_available") is not True:
-        return hold("orientation_unknown"), []
-    problem = inspect(sample, camera, now, allow_missing=True)
+    """Classify the intended path and report confirmed stationary observations."""
+    at, yaw = sample.get("at_ms"), sample.get("yaw_deg")
+    front = sample.get("front")
+    session = front.get("session") if isinstance(front, dict) else None
+    previous = history[-1] if history and history[-1].get("mode") == "corridor" else {}
+    if previous.get("session") != session:
+        previous = {}
+    goal = previous.get("goal")
+    intent = sample.get("intended_heading_deg")
+    if heading(intent) and intent != goal:
+        goal = intent
+        previous = {}
+    track = {"mode": "corridor", "session": session, "goal": goal}
+
+    problem = ("orientation_unknown" if sample.get("orientation_available") is not True
+               else inspect(sample, camera, now, allow_missing=True))
     if problem not in (None, "arrival_only"):
         cue = hold(problem)
-        if problem in ("possible_drop", "possible_step", "floor_unknown", "too_close", "unlocated_hazard"):
-            cue["corridor_context"] = {"cause": problem}
-        return cue, []
+        cue["path_state"] = "blocked" if problem in ("possible_drop", "possible_step", "too_close") else "uncertain"
+        cue["corridor_context"] = {"cause": problem}
+        return cue, [track] if heading(goal) else []
 
-    grid = sample["front"]["raw_mm"]
-    columns = [min(grid[i::4]) if all(map(mm, grid[i::4])) else None for i in range(4)]
-    blocked = camera["blocked"]
-    lanes = [min(columns[i:i+2])
-             if not any(blocked[i:i+2]) and all(map(mm, columns[i:i+2])) else None
-             for i in range(3)]
-    at, yaw = sample["at_ms"], sample["yaw_deg"]
-    previous = history[-1] if history and history[-1].get("mode") == "corridor" else {}
-    heading_goal = previous.get("goal")
-    if not heading(heading_goal) or at - previous.get("goal_at", 0) > SWEEP_AGE:
-        heading_goal = yaw
-        goal_at = at
-    else:
-        goal_at = previous["goal_at"]
-
-    front_ranges = [value for i, value in enumerate(grid) if i % 4 in (1, 2) and mm(value)]
-    nearest = min(front_ranges, default=None)
-    ahead_has_obstacle = any(blocked[1:3]) or (nearest is not None and nearest < OPEN)
-    choices = [i for i, distance in enumerate(lanes) if (distance or 0) >= OPEN]
-    cue = hold("corridor_blocked" if ahead_has_obstacle else "corridor_depth_unknown")
-    cue["lanes_mm"] = lanes
-    cause = corridor_obstacle(camera) if any(blocked[1:3]) else "range_ahead"
-    cue["corridor_context"] = {"cause": cause if ahead_has_obstacle else "depth_unknown",
-                               "front_mm": nearest}
-    if not choices or (1 not in choices and not ahead_has_obstacle):
-        return cue, []
-
+    if not heading(goal):
+        goal = yaw
+        track["goal"] = goal
+    correction = delta(goal, yaw)
+    nearest, columns, contacts = corridor_columns(front["raw_mm"], camera)
+    lane_states = ["blocked" if "blocked" in columns[i:i+2]
+                   else "open" if columns[i:i+2] == ["open", "open"] else "uncertain"
+                   for i in range(3)]
+    lanes = [min(nearest[i:i+2]) if lane_states[i] == "open" else None for i in range(3)]
+    intended = None
+    if abs(correction) <= 22.5:
+        intended = 1 if abs(correction) <= 10 else (0 if correction < 0 else 2)
+    state = lane_states[intended] if intended is not None else "uncertain"
     bearings = [(yaw + (i-1)*COLUMN) % 360 for i in range(3)]
-    if 1 in choices and abs(delta(heading_goal, yaw)) <= 10:
-        index = 1
-    else:
-        index = min(choices, key=lambda i: (abs(delta(bearings[i], heading_goal)), abs(i-1), -lanes[i]))
-    selected = bearings[index]
-    # Make small corrections within the visible centre lane toward the saved heading.
-    if index == 1 and abs(delta(heading_goal, yaw)) <= 10:
-        selected = heading_goal
+    sides = [i for i in (0, 2) if i != intended and lane_states[i] == "open"]
+    index = intended if state == "open" else None
+    if state == "blocked" and sides:
+        # A lane must be open before heading or distance can favor it.
+        index = min(sides, key=lambda i: (abs(delta(bearings[i], goal)), -lanes[i]))
+    observed = "blocked_with_side" if state == "blocked" and index is not None else state
+
+    relevant = slice(intended, intended+2) if intended is not None else slice(1, 3)
+    nearest_path = min((d for d in nearest[relevant] if d is not None), default=None)
+    names = set().union(*contacts[relevant])
+    cause = (corridor_obstacle(names) if names else "range_ahead") if state == "blocked" else "depth_unknown"
+    reason = ("route_needs_rescan" if intended is None else "corridor_blocked"
+              if state == "blocked" else "corridor_depth_unknown")
+    cue = hold(reason)
+    cue.update(path_state=observed, lanes_mm=lanes,
+               corridor_context={"cause": cause, "front_mm": nearest_path},
+               corridor_evidence={"intended_bearing_deg": goal, "intended_lane": intended,
+                                  "selected_lane": index,
+                                  "columns_mm": nearest, "column_states": columns,
+                                  "lane_states": lane_states,
+                                  "near_camera_labels": [sorted(names - {""}) for names in contacts]})
+    expires = min(at + SENSOR_AGE, camera["at_ms"] + CAMERA_AGE)
+    if index is None:
+        # A clear edge can justify looking again in place. It cannot establish
+        # a two-column passage or release a fixture turn.
+        if state == "blocked" and intended == 1:
+            edges = [i for i in (0, 3) if columns[i] == "open"]
+            if len(edges) == 1:
+                cue.update(scan_turn_deg=-COLUMN if edges[0] == 0 else COLUMN,
+                           scan_expires_ms=expires, camera_at_ms=camera["at_ms"])
+        return cue, [track]
+
+    selected = goal if index == intended else bearings[index]
     turn = round(delta(selected, yaw))
     if abs(turn) < 5:
         turn = 0
-    presented = {"mode": "corridor", "at": at, "camera_at": camera["at_ms"],
-                 "yaw": yaw, "lane": index, "turn": turn, "confirmed": False,
-                 "goal": heading_goal, "goal_at": goal_at}
+    presented = dict(track, at=at, camera_at=camera["at_ms"], yaw=yaw, lane=index,
+                     turn=turn, path_state=observed, confirmed=False)
     consistent = (
-        previous.get("lane") == index
+        previous.get("lane") == index and previous.get("path_state") == observed
         and abs(delta(yaw, previous["yaw"])) <= 4
         and abs(turn - previous["turn"]) <= 3
         and 0 < at - previous["at"] <= 1500
@@ -210,29 +272,23 @@ def observe_corridor(sample, camera, history, now):
     )
     if not consistent or (camera["at_ms"] == previous["camera_at"] and not previous["confirmed"]):
         cue["reason"] = "corridor_confirming"
+        if state == "open":
+            cue["corridor_context"]["cause"] = "confirming"
         return cue, [presented]
+
     presented["confirmed"] = True
-    if index == 1 and turn == 0:
-        presented["goal_at"] = at
     cue.update(reason="ahead_observed" if turn == 0 else "side_observed",
-               corridor={"turn_deg": turn, "bearing_deg": selected,
-                         "expires_ms": min(at + SENSOR_AGE, camera["at_ms"] + CAMERA_AGE)},
+               corridor={"turn_deg": turn, "bearing_deg": selected, "expires_ms": expires},
                camera_at_ms=camera["at_ms"])
     if turn:
-        # Physical polarity measured on the bench. This is a preview, never a
-        # timed motor command. Turning the steering wheel and turning the cane
-        # are different measurements.
+        # Physical polarity measured on the bench. This is a preview.
         cue["corridor"]["motor_preview"] = "FWD" if turn < 0 else "REV"
-    if not ahead_has_obstacle:
+    if state == "open":
         cue["corridor_context"]["cause"] = "heading_correction" if turn else "opening_ahead"
     return cue, [presented]
 
 
-def corridor_obstacle(camera):
-    # Rekognition can assign several overlapping labels to one subject.
-    # Report presence in the central view without estimating people counts.
-    names = {item["name"].casefold() for item in camera.get("objects", [])
-             if item["left"] < .75 and item["right"] > .25}
+def corridor_obstacle(names):
     if names & {"person", "human", "man", "woman", "adult", "child", "boy", "girl"}:
         return "person_ahead"
     if "chair" in names:
