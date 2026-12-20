@@ -115,3 +115,12 @@ def test_gps_turn_requires_visible_opening_and_gps_floor_camera_veto():
                         "ImageProperties":{"Quality":{"Brightness":60,"Sharpness":70}}},12000,90)
     result,_ = decide(sample,camera,[],12010)
     assert result["reason"] == "crossing_requires_confirmation" and "corridor" not in result
+
+def test_amazon_location_restricted_api_key_forwarded_to_both_services():
+    places, routes = fixture_provider()
+    from gps_route import request_route
+    provider={"geo-places":places,"geo-routes":routes}.__getitem__
+    request_route(dict(action="search",origin=[78,17],destination="Park"),provider,"test-key")
+    request_route(dict(action="plan",origin=[78,17],destination=[78.1,17.1]),provider,"test-key")
+    assert places.search_text.call_args.kwargs["Key"]=="test-key"
+    assert routes.calculate_routes.call_args.kwargs["Key"]=="test-key"

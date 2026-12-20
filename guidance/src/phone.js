@@ -20,7 +20,8 @@ const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||priv
 const gpsMode=mode==="gps"||mode==="gps-camera"||mode==="gps-hardware-local"||mode==="gps-ble-local"||mode==="gps-relay-local";
 const gpsNavigator=new GpsNavigator();
 let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
-let routeProvider=new URLSearchParams(location.search).get("maps")==="google"?"google":"heigit";
+const requestedProvider=new URLSearchParams(location.search).get("maps");
+let routeProvider=["google","amazon"].includes(requestedProvider)?requestedProvider:"heigit";
 const fixtureMode=!voiceMode&&mode==="motor-stand";
 const corridorMode=fixtureMode||voiceMode||mode==="corridor"||mode==="path";
 const pathMode=!fixtureMode&&mode==="path";

@@ -142,6 +142,10 @@ Configure the Google Maps Platform API key server-side as `GOOGLE_MAPS_API_KEY` 
 
 For the demo, power the ESP32 from the phone USB-C connection, use the laptop Bluetooth relay within its measured range, align the phone and front sensor, and calibrate the downward reading before selecting a destination. With the motor battery disconnected and a sighted observer, test a nearby pedestrian route with a clear sidewalk, a controlled off-road obstacle, a blocked return direction and a deliberate missed turn. Confirm actual path recovery against physical landmarks rather than the phone's estimated displacement alone. Google walking routes can omit sidewalks or pedestrian paths; the app withholds crossing clearance and does not control the motor.
 
+## Outdoor demo using Amazon Location Service
+
+Open `?mode=gps-relay-local&maps=amazon`. The local backend uses Amazon Location `SearchText` and `CalculateRoutes` with `TravelMode=Pedestrian`; it reuses the existing route and sensor decision engine. In the AWS console, choose Asia Pacific (Mumbai), open Amazon Location Service → API keys, and create a short-lived key with `geo-places:SearchText` and `geo-routes:CalculateRoutes` for the default Places and Routes providers in `ap-south-1`. The key is held on the laptop and sent only to the Amazon Location API. Configure `AMAZON_LOCATION_API_KEY` as an environment variable or pass `--amazon-env-file <private file>` to the local server. The `--amazon-region` argument defaults to `ap-south-1`. No access key/secret pair is required for these API-key requests. A map tile permission is only required if map tile rendering is later added.
+
 ## Powered stand integration
 
 Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.

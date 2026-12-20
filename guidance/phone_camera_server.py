@@ -17,7 +17,7 @@ from PIL import Image, ImageStat
 
 sys.path.insert(0,str(Path(__file__).resolve().parent / "src"))
 from camera_route import camera_route
-from gps_route import point, RouteUnavailable
+from gps_route import point, RouteUnavailable, request_route
 from google_route import google_request
 from phone_api import ASSETS, LIMIT, dispatch, response
 from service import clock
@@ -86,8 +86,8 @@ class BleRelay:
 class PhoneCameraBench:
     name="Local YOLO11n camera test"
 
-    def __init__(self,vision,key,google_key=None):
-        self.vision=vision;self.key=key;self.google_key=google_key;self.lock=threading.Lock();self.scans={}
+    def __init__(self,vision,key,google_key=None,amazon_key=None,amazon_region="ap-south-1",amazon_env_file=None):
+        self.vision=vision;self.key=key;self.google_key=google_key;self.amazon_key=amazon_key;self.amazon_region=amazon_region;self.amazon_env_file=amazon_env_file;self.lock=threading.Lock();self.scans={}
 
     def state(self,scan):
         now=clock()
@@ -146,6 +146,22 @@ class PhoneCameraBench:
     def route(self,body):
         provider=body.get("provider","heigit")
         if provider=="google":return google_request(body,self.google_key)
+        if provider=="amazon":
+            key=self.amazon_key
+            if not key and self.amazon_env_file and self.amazon_env_file.is_file():
+                key=next((line.split("=",1)[1].strip().strip('"').strip("'") for line in self.amazon_env_file.read_text(encoding="utf-8-sig").splitlines() if line.startswith("AMAZON_LOCATION_API_KEY=")),None)
+            if not key:raise RouteUnavailable("Amazon Location is not configured. Add the restricted Amazon Location API key.")
+            import boto3
+            from botocore import UNSIGNED
+            from botocore.config import Config
+            from botocore.exceptions import BotoCoreError, ClientError
+            config=Config(signature_version=UNSIGNED,connect_timeout=3,read_timeout=9,retries={"total_max_attempts":1})
+            try:
+                result=request_route(body,lambda name:boto3.client(name,region_name=self.amazon_region,config=config),key)
+                return {**result,"provider":"amazon"}
+            except (BotoCoreError,ClientError) as exc:
+                code=exc.response.get("Error",{}).get("Code","service") if isinstance(exc,ClientError) else "network"
+                raise RouteUnavailable(f"Amazon Location request failed ({code}). Check the key permissions and region.") from exc
         if provider!="heigit":raise ValueError("Unknown route provider")
         if not self.key:raise RouteUnavailable("HeiGIT is not configured.")
         origin=point(body.get("origin"));headers={"Authorization":self.key}
@@ -206,19 +222,22 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--port",type=int,default=8791);parser.add_argument("--weights",type=Path,required=True);parser.add_argument("--public-host",required=True);parser.add_argument("--ors-env-file",type=Path);parser.add_argument("--ble-python",type=Path);parser.add_argument("--google-env-file",type=Path)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--port",type=int,default=8791);parser.add_argument("--weights",type=Path,required=True);parser.add_argument("--public-host",required=True);parser.add_argument("--ors-env-file",type=Path);parser.add_argument("--ble-python",type=Path);parser.add_argument("--google-env-file",type=Path);parser.add_argument("--amazon-env-file",type=Path);parser.add_argument("--amazon-region",default="ap-south-1")
     args=parser.parse_args();key=os.environ.get("ORS_API_KEY")
     if not key and args.ors_env_file:
         key=next((line.split("=",1)[1].strip().strip('"').strip("'") for line in args.ors_env_file.read_text().splitlines() if line.startswith("ORS_API_KEY=")),None)
     google_key=os.environ.get("GOOGLE_MAPS_API_KEY")
     if not google_key and args.google_env_file:
         google_key=next((line.split("=",1)[1].strip().strip('"').strip("'" ) for line in args.google_env_file.read_text().splitlines() if line.startswith("GOOGLE_MAPS_API_KEY=")),None)
-    if not key and not google_key:print("No route-provider keys configured; indoor modes remain available.",flush=True)
+    amazon_key=os.environ.get("AMAZON_LOCATION_API_KEY")
+    if not amazon_key and args.amazon_env_file:
+        amazon_key=next((line.split("=",1)[1].strip().strip('"').strip("'") for line in args.amazon_env_file.read_text(encoding="utf-8-sig").splitlines() if line.startswith("AMAZON_LOCATION_API_KEY=")),None)
+    if not key and not google_key and not amazon_key:print("No route-provider keys configured; indoor modes remain available.",flush=True)
     vision=LocalVision(args.weights)
     # Warm the detector before accepting phone requests.
     vision.model.predict(Image.new("RGB",(416,416),"gray"),imgsz=416,device="cpu",verbose=False)
     with ThreadingHTTPServer(("127.0.0.1",args.port),Handler) as server:
-        server.bench=PhoneCameraBench(vision,key,google_key);server.public_host=args.public_host;server.relay=BleRelay(args.ble_python) if args.ble_python else None
+        server.bench=PhoneCameraBench(vision,key,google_key,amazon_key,args.amazon_region,args.amazon_env_file);server.public_host=args.public_host;server.relay=BleRelay(args.ble_python) if args.ble_python else None
         print(f"Phone-only GPS/CV server ready on 127.0.0.1:{args.port}",flush=True);server.serve_forever()
 
 if __name__=="__main__":main()

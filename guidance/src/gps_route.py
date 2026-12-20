@@ -14,14 +14,15 @@ def point(value):
     return list(value)
 
 
-def request_route(body, client):
+def request_route(body, client, api_key=None):
+    auth = {"Key": api_key} if api_key else {}
     origin = point(body.get("origin"))
     action = body.get("action")
     if action == "search":
         query = body.get("destination")
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 200:
             raise ValueError("Invalid destination")
-        result = client("geo-places").search_text(QueryText=query.strip(), BiasPosition=origin, MaxResults=5)
+        result = client("geo-places").search_text(QueryText=query.strip(), BiasPosition=origin, MaxResults=5, **auth)
         places = []
         for item in result.get("ResultItems", []):
             label = item.get("Address", {}).get("Label") or item.get("Title")
@@ -34,7 +35,7 @@ def request_route(body, client):
     result = client("geo-routes").calculate_routes(
         Origin=origin, Destination=destination, TravelMode="Pedestrian",
         TravelStepType="TurnByTurn", LegGeometryFormat="Simple", Languages=["en"],
-        LegAdditionalFeatures=["TravelStepInstructions", "Summary"])
+        LegAdditionalFeatures=["TravelStepInstructions", "Summary"], **auth)
     if not result.get("Routes"):
         raise RouteUnavailable("No pedestrian route found.")
     geometry, steps, duration = [], [], 0
