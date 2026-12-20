@@ -9,8 +9,8 @@ function parseCaneCommand(transcript){
   if(["pause","pause navigation"].includes(request))return {kind:"pause"};
   if(["resume","resume navigation"].includes(request))return {kind:"resume"};
   if(["repeat","repeat that"].includes(request))return {kind:"repeat"};
-  if(["mark start","set start","set starting point","mark starting point"].includes(request))return {kind:"mark_start"};
-  if(["mark destination","set destination","mark end","set end point"].includes(request))return {kind:"mark_destination"};
+  if(["mark start","set start","set starting point","mark starting point","mark start here","record start here","record start","set start here"].includes(request))return {kind:"mark_start"};
+  if(["mark destination","set destination","mark end","set end point","mark destination here","record destination here","record destination","set destination here","mark end here"].includes(request))return {kind:"mark_destination"};
   if(["status","where am i","where am i right now","what do you see","what is ahead"].includes(request))return {kind:"status"};
   const choice=/^(?:choose |select )?option (one|two|three|[123])$/.exec(request);
   if(choice)return {kind:"choose",choice:({one:1,two:2,three:3})[choice[1]]||Number(choice[1])};

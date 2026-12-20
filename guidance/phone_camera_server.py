@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import threading
+import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -48,6 +50,36 @@ class LocalVision:
             for i in range(4):
                 if left<(i+1)/4 and right>i/4:result["blocked"][i]=True
         return result
+
+
+class BleRelay:
+    """On-demand read-only BLE reader for private phone clients."""
+    def __init__(self, python):
+        self.python=python;self.lock=threading.Lock();self.process=None
+        self.last_request=0;self.latest=None;self.received=0
+
+    def snapshot(self):
+        with self.lock:
+            self.last_request=time.monotonic()
+            if self.process is None or self.process.poll() is not None:
+                self.latest=None
+                self.process=subprocess.Popen([str(self.python),str(Path(__file__).with_name("ble_relay.py"))],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                threading.Thread(target=self.read,args=(self.process,),daemon=True).start()
+            age=int((time.monotonic()-self.received)*1000)
+            return {"rows":self.latest if self.latest and age<350 else [],"age_ms":age}
+
+    def read(self,process):
+        try:
+            for line in process.stdout:
+                rows=json.loads(line)
+                with self.lock:
+                    if time.monotonic()-self.last_request>12:
+                        process.terminate();break
+                    if self.process is process:
+                        self.latest=rows;self.received=time.monotonic()
+        finally:
+            with self.lock:
+                if self.process is process:self.latest=None
 
 
 class PhoneCameraBench:
@@ -142,10 +174,13 @@ class Handler(BaseHTTPRequestHandler):
             length=int(self.headers.get("Content-Length",0))
             if not 0<=length<=LIMIT:return self.send_error(413)
             data=self.rfile.read(length)
-            if self.command=="POST" and path in ("/api/route","/api/camera-guide"):
+            if self.command=="POST" and path in ("/api/route","/api/camera-guide","/api/relay"):
                 body=json.loads(data)
                 if not isinstance(body,dict):raise ValueError("Invalid body")
                 if path=="/api/route":value=self.server.bench.route(body)
+                elif path=="/api/relay":
+                    if not self.server.relay: return self.send_error(503)
+                    value=self.server.relay.snapshot()
                 else:
                     import re
                     if not re.fullmatch(r"[a-f0-9]{32}",str(body.get("scan",""))):raise ValueError("Invalid scan")
@@ -165,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--port",type=int,default=8791);parser.add_argument("--weights",type=Path,required=True);parser.add_argument("--public-host",required=True);parser.add_argument("--ors-env-file",type=Path)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--port",type=int,default=8791);parser.add_argument("--weights",type=Path,required=True);parser.add_argument("--public-host",required=True);parser.add_argument("--ors-env-file",type=Path);parser.add_argument("--ble-python",type=Path)
     args=parser.parse_args();key=os.environ.get("ORS_API_KEY")
     if not key and args.ors_env_file:
         key=next((line.split("=",1)[1].strip().strip('"').strip("'") for line in args.ors_env_file.read_text().splitlines() if line.startswith("ORS_API_KEY=")),None)
@@ -174,7 +209,7 @@ def main():
     # Warm the detector before accepting phone requests.
     vision.model.predict(Image.new("RGB",(416,416),"gray"),imgsz=416,device="cpu",verbose=False)
     with ThreadingHTTPServer(("127.0.0.1",args.port),Handler) as server:
-        server.bench=PhoneCameraBench(vision,key);server.public_host=args.public_host
+        server.bench=PhoneCameraBench(vision,key);server.public_host=args.public_host;server.relay=BleRelay(args.ble_python) if args.ble_python else None
         print(f"Phone-only GPS/CV server ready on 127.0.0.1:{args.port}",flush=True);server.serve_forever()
 
 if __name__=="__main__":main()

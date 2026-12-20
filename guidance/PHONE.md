@@ -126,6 +126,14 @@ Open the same private HTTPS server with `?mode=indoor-camera`. No GPS coordinate
 
 The position estimate depends on measured step length and phone orientation. Sliding the phone, rotating it independently of the body, undetected steps and drift can produce misleading offsets. Recognized camera objects do not establish real clearance or safe floor conditions. Keep the experiment supervised and compare the blue marker with the real floor position.
 
+## Bluetooth fallback and physical indoor marking
+
+The `engine` PlatformIO environment `native-ble` preserves native USB schema-2 output and adds a read-only Bluetooth service named **Sarathi-Sensors**. Its 56-byte paired sensor packet carries real device tick and sequence values and the complete forward grid, including missing cells. There is no motor-command characteristic. Use the motor battery disconnected.
+
+For browsers that can access Web Bluetooth, the phone can open `?mode=indoor-ble-local` or `?mode=gps-ble-local`. If Android's browser does not discover the board, start `phone_camera_server.py` with `--ble-python <path to Python with bleak installed>` and use `?mode=indoor-relay-local` or `?mode=gps-relay-local`. The laptop reads Bluetooth and the phone retrieves fresh sensor pairs over the existing private HTTPS link. The ESP32 can be USB-powered by the phone and the laptop must remain within Bluetooth range. The relay discards stale data and releases its connection when idle.
+
+To mark real indoor locations, enter a measured step length, hold the phone steadily at the start, and tap **Record start here** or say **Sarathi, mark start here**. Walk to the intended destination and tap **Record destination here** or say **Sarathi, mark destination here**. The estimated displacement defines a straight route on the grid. For this test, keep the measured route between 0.5 and 5.5 m. Return physically to the green start, face the real destination, and start indoor navigation. The coordinate estimate is step-based and needs comparison with a measured floor distance. Keep the motor disabled and use a sighted observer. Manual grid marking is also available.
+
 ## Powered stand integration
 
 Use the local bench server with `?mode=motor-stand` and the current USB bench firmware. Mount the connected cane securely with the driven wheel above the floor. Keep the AA pack switch off until everyone is clear and it is within reach. Leave the floor beam aimed at a stable surface in the fixture. The shown steering direction uses the same camera and sensor decisions as the voice app.

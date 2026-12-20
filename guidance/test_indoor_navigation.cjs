@@ -18,3 +18,10 @@ test("indoor voice commands",()=>{
   assert.deepEqual(parseCaneCommand("Sarathi repeat that"),{kind:"repeat"});
   assert.deepEqual(parseCaneCommand("Sarathi navigate to JNTU"),{kind:"navigate",target:"jntu"});
 });
+
+test("physical point marking derives route length from estimated displacement",()=>{
+  const plan=new IndoorPlan();assert(plan.recordWalk(1.2,1.6));assert(Math.abs(plan.length-2)<1e-8);
+  assert(!plan.recordWalk(0,0));assert(!plan.recordWalk(6,0));
+  assert.deepEqual(parseCaneCommand("Sarathi mark start here"),{kind:"mark_start"});
+  assert.deepEqual(parseCaneCommand("Sarathi record destination here"),{kind:"mark_destination"});
+});

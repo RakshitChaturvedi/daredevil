@@ -101,3 +101,5 @@ logs/
 Thumbs.db
 
 .phone-test/
+
+.pio/

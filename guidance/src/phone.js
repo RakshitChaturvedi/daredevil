@@ -8,14 +8,16 @@ const ctx=raw.getContext("2d");
 const scanId=()=>crypto.randomUUID().replaceAll("-","");
 const valid=v=>Number.isInteger(v)&&v>0&&v<=4000;
 const mode=new URLSearchParams(location.search).get("mode");
-const indoorMode=mode==="indoor-camera"||mode==="indoor-hardware-local";
-const localHardware=mode==="gps-hardware-local"||mode==="indoor-hardware-local";
+const relayMode=mode==="indoor-relay-local"||mode==="gps-relay-local";
+const bleMode=mode==="indoor-ble-local"||mode==="gps-ble-local";
+const indoorMode=mode==="indoor-camera"||mode==="indoor-hardware-local"||mode==="indoor-ble-local"||mode==="indoor-relay-local";
+const localHardware=mode==="gps-hardware-local"||mode==="indoor-hardware-local"||bleMode||relayMode;
 const cameraOnly=mode==="gps-camera"||mode==="indoor-camera";
 const privateLocal=cameraOnly||localHardware;
 const indoorPlan=new IndoorPlan();
-let indoorSelect="start",indoorRemaining=null,indoorPaused=false;
+let indoorSelect="start",indoorRemaining=null,indoorPaused=false,indoorRecording=false;
 const voiceMode=location.protocol==="https:"||mode==="voice"||mode==="gps"||privateLocal;
-const gpsMode=mode==="gps"||mode==="gps-camera"||mode==="gps-hardware-local";
+const gpsMode=mode==="gps"||mode==="gps-camera"||mode==="gps-hardware-local"||mode==="gps-ble-local"||mode==="gps-relay-local";
 const gpsNavigator=new GpsNavigator();
 let gpsFix=null,gpsWatch=null,gpsEpoch=0,gpsDestination=null,gpsPlaces=[],gpsPlanning=false,gpsSpokenStep=-1;
 const fixtureMode=!voiceMode&&mode==="motor-stand";
@@ -664,8 +666,8 @@ function lineReceived(line){
   }).catch(()=>{if(revision===permissionEpoch){if(pathMode||gpsMode)pathHold("Connection lost.");else hold("Connection lost.");}}).finally(()=>{usbBusy=false;});
 }
 async function connectUSB(device){
-  const epoch=run, port=new BenchUSB(line=>{if(epoch===run)lineReceived(line);},()=>{
-    if(epoch===run){stop();say("usbInfo","USB disconnected. Reconnect the ESP32.");}
+  const epoch=run, Transport=relayMode?BenchRelay:bleMode?BenchBLE:BenchUSB, port=new Transport(line=>{if(epoch===run)lineReceived(line);},()=>{
+    if(epoch===run){stop();say("usbInfo",bleMode?"Bluetooth disconnected. Reconnect Sarathi-Sensors.":"USB disconnected. Reconnect the ESP32.");}
   });
   usb=port;decoder=new Records(scanId());controls();
   try{
@@ -707,13 +709,37 @@ function stop(){
 const phoneAccessKey="sarathi-phone-access";
 const floorKey="sarathi-phone-floor";
 const usbFilter={vendorId:0x303a,productId:0x1001};
-async function connectCloud(fromTap){
+async function probeUSB(){
+  if(starting)return;
+  if(!navigator.usb){say("note","WebUSB is unavailable. Open this link in Google Chrome for Android.");return;}
+  try{
+    const device=await navigator.usb.requestDevice({filters:[]});
+    const id=[device.vendorId,device.productId].map(n=>n.toString(16).padStart(4,"0")).join(":");
+    if(device.vendorId!==usbFilter.vendorId||device.productId!==usbFilter.productId){
+      say("note",`Android detected ${device.productName||"a USB device"} (${id}), but the flashed ESP32 is expected at 303a:1001. Select the ESP32 instead.`);return;
+    }
+    say("note",`ESP32 detected (${id}). Opening the connection.`);
+    await connectCloud(true,device);
+  }catch(e){
+    say("note",e.name==="NotFoundError"?"No USB device selected in the unrestricted browser chooser. Check Android USB host mode and try again without changing the cable.":e.message||"USB diagnosis failed.");
+  }
+}
+async function connectCloud(fromTap,authorizedDevice=null){
   if(starting||document.hidden)return;
   const token=$("token").value.trim()||sessionStorage.getItem(phoneAccessKey)||"";
   if(!token&&!privateLocal){$("gate").hidden=false;return;}
   starting=true;
   $("unlock").disabled=true;
   try{
+    // Request the USB chooser directly from the click, before network or speech.
+    // WebUSB requires transient user activation and the server may respond slowly.
+    let selectedDevice=authorizedDevice||(usb?.live?usb.device:null);
+    if(fromTap&&!cameraOnly&&!relayMode&&!selectedDevice){
+      if(bleMode){say("note","Select Sarathi-Sensors in the Bluetooth chooser.");selectedDevice=await BenchBLE.choose();}
+      else{say("note","Select the ESP32 USB JTAG/serial debug unit in the browser chooser.");
+      if(!navigator.usb)throw Error("Open this page in Google Chrome on Android to connect the ESP32.");
+      selectedDevice=await navigator.usb.requestDevice({filters:[usbFilter]});}
+    }
     if(fromTap){
       say("note","");
       if(typeof window.DeviceOrientationEvent?.requestPermission==="function"){
@@ -731,11 +757,10 @@ async function connectCloud(fromTap){
     if(voiceMode)$("token").hidden=true;
     if(privateLocal&&backend!=="Local YOLO11n camera test")throw Error("Open the dedicated local test server.");
     if(!cameraOnly){
-    if(!navigator.usb)throw Error("Open this page in Android Chrome to connect the ESP32.");
-    const devices=await navigator.usb.getDevices();
-    let device=devices.find(item=>item.vendorId===usbFilter.vendorId&&item.productId===usbFilter.productId);
-    if(!device&&fromTap)device=await navigator.usb.requestDevice({filters:[usbFilter]});
-    if(!device)throw Error("Tap Connect to grant access to the USB ESP32.");
+    if(!relayMode&&!bleMode&&!navigator.usb)throw Error("Open this page in Android Chrome to connect the ESP32.");
+    const devices=bleMode||relayMode?[]:await navigator.usb.getDevices();
+    const device=selectedDevice||devices.find(item=>item.vendorId===usbFilter.vendorId&&item.productId===usbFilter.productId);
+    if(!device&&!relayMode)throw Error("Tap Connect to grant access to the USB ESP32.");
     $("consent").checked=true;
     $("off").checked=true;
     $("aligned").checked=!localHardware;
@@ -773,7 +798,9 @@ async function connectCloud(fromTap){
     }
   }catch(e){
     $("gate").hidden=false;
-    say("note",e.message||"Tap Connect to retry.");
+    say("note",e.name==="NotFoundError"&&!cameraOnly&&!bleMode
+      ?"No ESP32 USB device selected. Open in Google Chrome, reconnect using a data-capable USB-C OTG adapter, then select USB JTAG/serial debug unit. If the chooser is empty, verify Android detects the device."
+      :e.message||"Tap Connect to retry.");
   }finally{
     starting=false;
     $("unlock").disabled=false;
@@ -812,9 +839,11 @@ $("stop").onclick=stop;
 window.addEventListener("deviceorientation",onOrientation);
 if(gpsMode)window.addEventListener("deviceorientationabsolute",onOrientation);
 window.addEventListener("devicemotion",event=>{
-  if(!(pathMode||indoorMode&&(navigating||indoorPaused)||gpsMode&&gpsNavigator.detour)||!pathTracker.active)return;
+  if(!(pathMode||indoorMode&&(navigating||indoorPaused||indoorRecording)||gpsMode&&gpsNavigator.detour)||!pathTracker.active)return;
   const time=performance.now();
+  const before=pathTracker.steps;
   pathTracker.ingest(event.accelerationIncludingGravity,time-orientationAt<=500&&pose&&Math.abs(pose.pitch-mountPitch)<=8?pose.yaw:NaN,time);
+  if(indoorRecording&&before!==pathTracker.steps)say("recordStatus",`Recording: ${Math.hypot(pathTracker.x,pathTracker.y).toFixed(2)} m estimated displacement; ${pathTracker.steps} steps.`);
 });
 if(pathMode){
   $("pathControls").hidden=false;
@@ -912,8 +941,8 @@ if(voiceMode){
       return;
     }
     if(indoorMode){
-      if(command.kind==="mark_start")selectIndoor("start");
-      else if(command.kind==="mark_destination")selectIndoor("destination");
+      if(command.kind==="mark_start")recordIndoorStart();
+      else if(command.kind==="mark_destination")recordIndoorDestination();
       else if(command.kind==="navigate"&&!command.target)startIndoor();
       else speak("Tap the floor grid to mark the start and destination, then say Sarathi start indoor navigation.");
       return;
@@ -964,8 +993,9 @@ if(fixtureMode){
 if(privateLocal){
   $("gate").hidden=false;$("token").hidden=true;
   $("unlock").onclick=()=>connectCloud(true);
+  if(localHardware&&!bleMode&&!relayMode){$("usbProbe").hidden=false;$("usbProbe").onclick=probeUSB;}
   document.body.classList.add(localHardware?"hardware-test":"camera-test");
-  say("accessHelp",localHardware?"Connect ESP32 with a USB-C data/OTG cable. Keep motor battery disconnected. Verify floor calibration and sensor alignment.":indoorMode?"Allow rear camera, microphone and motion access. Stand at the marked start and face the destination. No GPS or ESP32 is required.":"Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
+  say("accessHelp",bleMode?"Power ESP32 through your phone USB-C cable; connect Sarathi-Sensors over Bluetooth. Keep motor battery disconnected. Verify floor and camera alignment.":localHardware?"Connect ESP32 with a USB-C data/OTG cable. Keep motor battery disconnected. Verify floor calibration and sensor alignment.":indoorMode?"Allow rear camera, microphone and motion access. Stand at the marked start and face the destination. No GPS or ESP32 is required.":"Allow rear camera, precise location and motion access. No ESP32 is required. Use a sighted observer.");
 }else if(autoMode){
   if(sharedAccess||sessionStorage.getItem(phoneAccessKey)){
     $("gate").hidden=true;
@@ -1108,12 +1138,12 @@ function drawIndoorMap(){
   say("indoorSelection",`Green start: ${describe(indoorPlan.start)} | Red destination: ${describe(indoorPlan.destination)} | Route ${indoorPlan.length.toFixed(1)} m. Blue is estimated position.`);
 }
 function selectIndoor(kind){
-  if(navigating||indoorPaused){speak("Stop the indoor route before changing points.");return;}
+  if(navigating||indoorPaused||indoorRecording){speak("Stop the indoor route or finish recording before changing grid points.");return;}
   indoorSelect=kind;say("indoorStatus",`Tap the grid to mark the ${kind}.`);
   speak(`Tap the grid to mark the ${kind}.`);
 }
 function stopIndoor(){
-  indoorPaused=false;navigating=false;permissionEpoch++;pendingTurn=turnTarget=completedTurn=null;
+  indoorRecording=false;indoorPaused=false;navigating=false;permissionEpoch++;pendingTurn=turnTarget=completedTurn=null;
   pathTracker.reset();indoorRemaining=null;lastPathPhase="";
   say("indoorStatus","Indoor route stopped.");hold("Indoor route stopped.");drawIndoorMap();
 }
@@ -1129,6 +1159,7 @@ function resumeIndoor(){
   say("indoorStatus","Resumed. Rechecking camera evidence.");speak("Indoor guidance resumed.");
 }
 async function startIndoor(){
+  if(indoorRecording){speak("Record the destination before starting navigation.");return;}
   if(indoorPaused){speak("Say Sarathi resume navigation, or stop the existing route first.");return;}
   if(navigating){speak("Indoor route already active.");return;}
   if(indoorPlan.length<.5||indoorPlan.length>9){say("indoorStatus","Select different start and destination points.");speak("Mark two different points on the grid.");return;}
@@ -1146,11 +1177,47 @@ async function startIndoor(){
 }
 if(indoorMode){
   $("indoorControls").hidden=false;
+  $("indoorRecordStart").onclick=recordIndoorStart;$("indoorRecordDestination").onclick=recordIndoorDestination;
   $("indoorSetStart").onclick=()=>selectIndoor("start");$("indoorSetDestination").onclick=()=>selectIndoor("destination");
   $("indoorStart").onclick=startIndoor;$("indoorPause").onclick=()=>indoorPaused?resumeIndoor():pauseIndoor();$("indoorStop").onclick=()=>{stopIndoor();speak("Indoor route stopped.");};
-  $("indoorMap").onclick=event=>{if(navigating||indoorPaused)return;const box=event.currentTarget.getBoundingClientRect();if(indoorPlan.setPoint(indoorSelect,(event.clientX-box.left)*6/box.width,(event.clientY-box.top)*6/box.height)){if(indoorSelect==="start")indoorSelect="destination";drawIndoorMap();say("indoorStatus",indoorPlan.start&&indoorPlan.destination?"Stand at the green point, face the red point, then start indoor route.":"Tap the grid to mark the destination.");}};
+  $("indoorMap").onclick=event=>{if(navigating||indoorPaused||indoorRecording)return;const box=event.currentTarget.getBoundingClientRect();if(indoorPlan.setPoint(indoorSelect,(event.clientX-box.left)*6/box.width,(event.clientY-box.top)*6/box.height)){if(indoorSelect==="start")indoorSelect="destination";drawIndoorMap();say("indoorStatus",indoorPlan.start&&indoorPlan.destination?"Stand at the green point, face the red point, then start indoor route.":"Tap the grid to mark the destination.");}};
   say("modeLabel",localHardware?"INDOOR SENSOR / CV TEST":"INDOOR CAMERA / LOCAL ROUTE TEST");say("unlock",localHardware?"Connect ESP32 and camera":"Start camera test");
-  say("destination","Say Sarathi mark start, mark destination, start indoor navigation, status, pause, resume, or stop.");
+  say("destination","Say Sarathi mark start here, mark destination here, start indoor navigation, status, pause, resume, or stop.");
   say("benchFooter",localHardware?"Indoor sensor and CV experiment. Keep motor disconnected. Use sighted supervision.":"Indoor camera-only experiment. Mark a real floor distance. Estimated position may drift. Use sighted supervision.");
   drawIndoorMap();
+}
+
+if(bleMode){
+  say("unlock","Connect Bluetooth and camera");
+  say("modeLabel",indoorMode?"INDOOR BLUETOOTH / SENSOR / CV TEST":"GPS BLUETOOTH / SENSOR / CV TEST");
+  $("connect").hidden=true;$("init").hidden=true;
+}
+
+if(relayMode){
+  say("unlock","Connect sensors and camera");
+  say("modeLabel",indoorMode?"INDOOR LAPTOP RELAY / SENSOR / CV TEST":"GPS LAPTOP RELAY / SENSOR / CV TEST");
+  say("accessHelp","Keep the ESP32 powered by USB and within Bluetooth range of the laptop. The laptop receives sensors and the phone provides camera and motion. Keep motor battery disconnected.");
+  $("connect").hidden=true;$("init").hidden=true;$("usbProbe").hidden=true;
+}
+
+async function recordIndoorStart(){
+  if(navigating||indoorPaused){speak("Stop navigation first.");return;}
+  if(!media){say("recordStatus","Connect sensors and camera first.");return;}
+  try{if(typeof window.DeviceMotionEvent?.requestPermission==="function"&&await window.DeviceMotionEvent.requestPermission()!=="granted")throw Error("Motion permission required.");}
+  catch(e){say("recordStatus",e.message||"Motion permission unavailable.");return;}
+  const t=performance.now();
+  if(!pose||t-orientationAt>500||!pathTracker.start(pose.yaw,Number($("indoorStride").value),t)){say("recordStatus","Hold the phone upright and enter a measured step length.");return;}
+  indoorPlan.start={x:3,y:5.75};indoorPlan.destination=null;mountPitch=pose.pitch;indoorRecording=true;drawIndoorMap();
+  say("recordStatus","Start recorded. Walk to the destination, then record destination here.");speak("Start recorded. Walk to your destination and say Sarathi mark destination here.");
+}
+function recordIndoorDestination(){
+  if(!indoorRecording){say("recordStatus","Record the start first.");speak("Record your start first.");return;}
+  const current=pathTracker.snapshot(performance.now(),now());
+  if(!current.valid||current.uncertainty_m>.8||!indoorPlan.recordWalk(current.x_m,current.y_m)){
+    say("recordStatus","Reliable displacement unavailable. Return to the physical start and record again (0.5 to 5.5 metres)." );
+    indoorRecording=false;pathTracker.reset();drawIndoorMap();speak("Recording incomplete. Return to the start and try again.");return;
+  }
+  indoorRecording=false;pathTracker.reset();drawIndoorMap();
+  say("recordStatus",`Destination recorded: ${indoorPlan.length.toFixed(2)} m estimated from start. Return to the physical start, face destination, then start indoor route.`);
+  speak(`Destination recorded, about ${indoorPlan.length.toFixed(1)} metres away. Return to your starting point and face the destination.`);
 }
