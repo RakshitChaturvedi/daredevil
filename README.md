@@ -1,8 +1,12 @@
 # Daredevil
 
-**Daredevil is an assistive cane prototype for blind and low-vision students on winter commutes. It gives spoken obstacle cues and holds directional guidance when its camera view is unclear.**
+**Daredevil is an assistive cane prototype for people who are blind or have low vision, with a focus on winter commutes. It gives spoken obstacle cues and holds directional guidance when its camera view is unclear.**
 
-On a dim winter morning, a student heading to class may encounter a chair or other obstacle along their usual route. Daredevil combines distance measurements from the cane with the mounted phone’s camera and heading. It uses that evidence to give a short spoken warning or suggest which side to recheck. When the view is too dark, blurry, or out of date, the guidance engine enters **Hold** and waits for a fresh reading before suggesting a direction.
+![Illustration of a commuter using a white cane on a misty winter morning](documents/images/winter-commute.jpg)
+
+*Illustration of the winter commute use case.*
+
+A familiar sidewalk can still have unexpected obstacles on a dim winter morning. Daredevil combines distance measurements from the cane with the mounted phone’s camera and heading. It uses that evidence to give a short spoken warning or suggest which side to recheck. When the view is too dark, blurry, or out of date, the guidance engine enters **Hold** and waits for a fresh reading before suggesting a direction.
 
 ![Team Powerpuff Girls assembling sensors and wiring on the cane](documents/images/team-assembly.jpeg)
 
