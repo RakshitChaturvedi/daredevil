@@ -1,5 +1,7 @@
 # Daredevil
 
+*An assistive cane for winter commutes.*
+
 **Daredevil is an assistive cane prototype for people who are blind or have low vision, with a focus on winter commutes. It gives spoken obstacle cues and holds directional guidance when its camera view is unclear.**
 
 ![Illustration of a commuter using a white cane on a misty winter morning](documents/images/winter-commute.jpg)
